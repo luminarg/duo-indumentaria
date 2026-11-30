@@ -578,11 +578,13 @@ export function ProductionWorkbench(props: {
           trimColor: neckTrim.mode === "color" ? neckTrim.color : neckFromDesign,
           cuffColor: cuffTrim.mode === "color" ? cuffTrim.color : null,
         };
-        // Remera Duo (foto de la marca) o la de TroutGraph.
-        const base = mockStyle === "duo" ? "/mockups/remera_duo" : "/mockups/remera";
+        // Remera Duo (foto de la marca) o la de TroutGraph. Escote V: sólo hay foto Duo.
+        const isV = (models.find((m) => m.id === modelId)?.neck ?? "").trim().toLowerCase() === "v";
+        const duoPhoto = mockStyle === "duo" || isV;
+        const base = isV ? "/mockups/remera_duo_v" : duoPhoto ? "/mockups/remera_duo" : "/mockups/remera";
         const front = await renderPhotoView(`${base}/frente`, rasters, opts);
         const back = await renderPhotoView(`${base}/espalda`, rasters, opts);
-        const joined = joinViews([front, back], { crop: mockStyle === "duo" ? [0, 20, 1364, 1500] : [300, 170, 1420, 1700] });
+        const joined = joinViews([front, back], { crop: duoPhoto ? [0, 20, 1364, 1500] : [300, 170, 1420, 1700] });
         png = await new Promise<Blob>((res, rej) => joined.toBlob((b) => (b ? res(b) : rej(new Error("No se pudo generar la imagen"))), "image/png"));
       } else {
         const m = mockupLayout(one);
