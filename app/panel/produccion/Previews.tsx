@@ -62,7 +62,7 @@ export function PiecePreview({
 
   return (
     <figure className="flex flex-col items-center gap-1">
-      <svg viewBox={vb} height={height} className="max-w-full" role="img" aria-label={`${KIND_LABEL[piece.kind]} talle ${piece.sizeLabel}`}>
+      <svg viewBox={vb} height={height} className="max-w-full" role="img" aria-label={`${piece.kind === "otra" && piece.name ? piece.name : KIND_LABEL[piece.kind]} talle ${piece.sizeLabel}`}>
         <defs>
           <clipPath id={clipId}>
             <path d={pathD(piece.outline)} />
@@ -141,7 +141,8 @@ export function PiecePreview({
         ))}
       </svg>
       <figcaption className="text-xs text-zinc-500">
-        {KIND_LABEL[piece.kind]} · {piece.sizeLabel}
+        {piece.kind === "otra" && piece.name ? piece.name : KIND_LABEL[piece.kind]}
+        {(piece.copies ?? 1) > 1 ? ` ×${piece.copies}` : ""} · {piece.sizeLabel}
       </figcaption>
     </figure>
   );

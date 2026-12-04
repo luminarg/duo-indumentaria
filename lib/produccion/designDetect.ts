@@ -1,6 +1,7 @@
 import { area, bbox, intersectionArea } from "./geometry";
 import { piecesFromPrimitives, type Primitives } from "./vectorImport";
-import type { BBox, DesignPieceRef, PatternPiece, PieceKind, Poly } from "./types";
+import { pieceKey, pieceLabel } from "./types";
+import type { BBox, DesignPieceRef, PatternPiece, Poly } from "./types";
 
 // Detección de piezas dentro del PDF de diseño.
 //
@@ -15,7 +16,7 @@ export type DesignDetection = {
   baseSizeLabel: string | null;
   /** Color de relleno que más superficie ocupa dentro de las piezas (para usar de fondo). */
   dominantColor: string | null;
-  pieces: Partial<Record<PieceKind, DesignPieceRef>>;
+  pieces: Partial<Record<string, DesignPieceRef>>;
   notes: string[];
 };
 
@@ -42,10 +43,10 @@ export function detectDesignPieces(prim: Primitives, molds: PatternPiece[]): Des
 
   // Para cada talle de la moldería, cuántas piezas del diseño coinciden.
   const sizes = [...new Set(molds.map((m) => m.sizeLabel))];
-  let best: { size: string; refs: Partial<Record<PieceKind, DesignPieceRef>>; score: number } | null = null;
+  let best: { size: string; refs: Partial<Record<string, DesignPieceRef>>; score: number } | null = null;
   for (const size of sizes) {
     const ofSize = molds.filter((m) => m.sizeLabel === size);
-    const refs: Partial<Record<PieceKind, DesignPieceRef>> = {};
+    const refs: Partial<Record<string, DesignPieceRef>> = {};
     const used = new Set<number>();
     let score = 0;
     for (const m of ofSize) {
@@ -64,7 +65,7 @@ export function detectDesignPieces(prim: Primitives, molds: PatternPiece[]): Des
       if (pick) {
         const p = pick as { i: number; ref: DesignPieceRef };
         used.add(p.i);
-        refs[m.kind] = p.ref;
+        refs[pieceKey(m)] = p.ref;
         score += p.ref.match;
       }
     }
@@ -76,8 +77,8 @@ export function detectDesignPieces(prim: Primitives, molds: PatternPiece[]): Des
     return { baseSizeLabel: null, dominantColor: null, pieces: {}, notes };
   }
   const kinds = Object.keys(best.refs);
-  const expected = molds.filter((m) => m.sizeLabel === best!.size).map((m) => m.kind);
-  const missing = expected.filter((k) => !kinds.includes(k));
+  const expected = molds.filter((m) => m.sizeLabel === best!.size);
+  const missing = expected.filter((m) => !kinds.includes(pieceKey(m))).map((m) => pieceLabel(m).toLowerCase());
   if (missing.length) notes.push(`En el diseño no se encontraron: ${missing.join(", ")}. Esas piezas van con el color de fondo.`);
   const extra = found.length - kinds.length;
   if (extra > 0) notes.push(`Hay ${extra} pieza(s) en el diseño que no están en la moldería (por ejemplo, el cuello): no se usan.`);

@@ -60,7 +60,7 @@ export default async function RolloCombinadoPage({ searchParams }: { searchParam
   const modelIds = [...new Set([...(designs ?? []).map((d) => d.model_id), ...(jobs ?? []).map((j) => j.model_id)].filter(Boolean))] as string[];
   const [{ data: pieces }, { data: assembly }] = modelIds.length
     ? await Promise.all([
-        supabase.from("pattern_pieces").select("id, model_id, size_label, kind, name, outline, shoulder_point, baseline_y").in("model_id", modelIds),
+        supabase.from("pattern_pieces").select("*").in("model_id", modelIds),
         supabase.from("model_assembly").select("model_id, kind, align_mode, align_to_kind, offset_x, offset_y").in("model_id", modelIds),
       ])
     : [{ data: [] }, { data: [] }];

@@ -36,12 +36,28 @@ export const PIECE_LABELS: Record<PieceKind, string> = {
   otra: "Otra",
 };
 
+/**
+ * Clave de una pieza dentro de un talle: el tipo, o "otra:<nombre>" para las
+ * piezas extra que nombra el taller (capucha, puño, cintura, bolsillo…).
+ */
+export function pieceKey(p: { kind: PieceKind; name?: string | null }): string {
+  return p.kind === "otra" ? `otra:${(p.name ?? "").trim().toLowerCase()}` : p.kind;
+}
+
+/** Nombre para mostrar: el tipo, o el nombre que le puso el taller. */
+export function pieceLabel(p: { kind: PieceKind; name?: string | null }): string {
+  return p.kind === "otra" && p.name?.trim() ? p.name.trim() : PIECE_LABELS[p.kind];
+}
+
 export type PatternPiece = {
   id: string;
   modelId: string;
   sizeLabel: string;
   kind: PieceKind;
+  /** Nombre de la pieza extra (kind "otra"): Capucha, Puño, Cintura… */
   name?: string | null;
+  /** Cuántas se cortan por prenda (puños, bolsillos: 2). */
+  copies?: number;
   outline: Poly;
   /** Punto más alto del hombro. Si falta, se calcula del contorno. */
   shoulderPoint?: Pt | null;
@@ -230,7 +246,8 @@ export type BackgroundRule = {
    */
   mode: "piezas" | "lienzo";
   /** Piezas detectadas en el PDF de diseño (modo "piezas"). */
-  pieces?: Partial<Record<PieceKind, DesignPieceRef>>;
+  /** Clave = pieceKey (el tipo, o "otra:<nombre>" para las piezas extra). */
+  pieces?: Partial<Record<string, DesignPieceRef>>;
   /** PDF del fondo/diseño en Storage. */
   filePath?: string | null;
   /** Tamaño del lienzo del fondo en mm (talle base). */

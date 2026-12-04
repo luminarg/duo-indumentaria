@@ -361,9 +361,10 @@ export function ProductionWorkbench(props: {
       if (!g) continue;
       // Short: la pierna derecha a la izquierda de la pantalla y la izquierda a
       // la derecha (los delanteros enfrentados, como se ve armado).
-      const ORDER = ["frente", "espalda", "pierna_der", "pierna_izq"];
+      // Las piezas extra (capucha, puños…) van al final, una de cada una.
+      const ORDER = ["frente", "espalda", "pierna_der", "pierna_izq", "otra"];
       const prints = build.prints
-        .filter((p) => p.garment.orderItemId === g.orderItemId && (p.piece.kind === "frente" || p.piece.kind === "espalda" || isLeg(p.piece.kind)))
+        .filter((p) => p.garment.orderItemId === g.orderItemId && !p.key.includes("#") && (p.piece.kind === "frente" || p.piece.kind === "espalda" || isLeg(p.piece.kind) || p.piece.kind === "otra"))
         .sort((a, b) => ORDER.indexOf(a.piece.kind) - ORDER.indexOf(b.piece.kind));
       if (prints.length) out.push({ size, prints });
     }
@@ -1230,7 +1231,7 @@ function DesignForm({
         )}
         {config.background.filePath && config.background.mode === "piezas" && (
           <p className="text-xs text-zinc-500">
-            Hecho sobre el talle {config.baseSizeLabel}. Piezas reconocidas: {Object.keys(config.background.pieces ?? {}).map((k) => PIECE_OPTIONS.find((o) => o.value === k)?.label.toLowerCase() ?? k).join(", ") || "ninguna"}. Cada talle toma el arte de su pieza, escalado en proporción.
+            Hecho sobre el talle {config.baseSizeLabel}. Piezas reconocidas: {Object.keys(config.background.pieces ?? {}).map((k) => PIECE_OPTIONS.find((o) => o.value === k)?.label.toLowerCase() ?? k.replace(/^otra:/, "")).join(", ") || "ninguna"}. Cada talle toma el arte de su pieza, escalado en proporción.
           </p>
         )}
         {config.background.filePath && config.background.mode === "lienzo" && (

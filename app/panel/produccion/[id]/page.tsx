@@ -43,7 +43,7 @@ export default async function ProduccionPedidoPage({ params }: { params: Promise
     ? await Promise.all([
         supabase
           .from("pattern_pieces")
-          .select("id, model_id, size_label, kind, name, outline, shoulder_point, baseline_y")
+          .select("*")
           .in("model_id", modelIds),
         supabase.from("model_assembly").select("model_id, kind, align_mode, align_to_kind, offset_x, offset_y").in("model_id", modelIds),
       ])

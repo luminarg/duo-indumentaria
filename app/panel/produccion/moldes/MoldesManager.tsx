@@ -22,8 +22,14 @@ const KINDS: { value: PieceKind; label: string }[] = [
   { value: "manga_der", label: "Manga derecha" },
   { value: "pierna_izq", label: "Short: pierna izquierda" },
   { value: "pierna_der", label: "Short: pierna derecha" },
-  { value: "otra", label: "Otra / no usar" },
+  { value: "otra", label: "Otra pieza (con nombre) / no usar" },
 ];
+
+// Piezas extra de camperas, buzos y pantalones. Se ofrecen al nombrar una
+// pieza "otra"; también aparecen los nombres que ya se usaron.
+const EXTRA_SUGGESTIONS = ["Capucha", "Cuello alto", "Cintura", "Puño", "Bolsillo", "Tapacierre", "Cuello"];
+
+type SavedExtra = { size: string; name: string; widthMm: number; heightMm: number; copies: number };
 
 // Al mostrar: el short con la pierna derecha a la izquierda y la izquierda a
 // la derecha (delanteros enfrentados, como se ve armado).
@@ -35,10 +41,14 @@ export function MoldesManager({
   models,
   summary,
   articleTypes,
+  extraNames = [],
+  savedExtras = {},
 }: {
   models: Model[];
   summary: Record<string, Record<string, string[]>>;
   articleTypes: { id: string; name: string }[];
+  extraNames?: string[];
+  savedExtras?: Record<string, SavedExtra[]>;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -111,15 +121,44 @@ export function MoldesManager({
       </div>
 
       {selected && models.find((m) => m.id === selected) && (
-        <ModelDetail key={selected} model={models.find((m) => m.id === selected)!} sizes={summary[selected] ?? {}} />
+        <ModelDetail
+          key={selected}
+          model={models.find((m) => m.id === selected)!}
+          sizes={summary[selected] ?? {}}
+          suggestions={[...new Set([...EXTRA_SUGGESTIONS, ...extraNames])]}
+          saved={savedExtras[selected] ?? []}
+        />
       )}
     </div>
   );
 }
 
-type Row = ImportedPiece & { key: number };
+type Row = ImportedPiece & { key: number; name?: string | null; copies?: number };
 
-function ModelDetail({ model, sizes }: { model: Model; sizes: Record<string, string[]> }) {
+const sameSize = (a: { widthMm: number; heightMm: number }, b: { widthMm: number; heightMm: number }, tol = 0.03) =>
+  Math.abs(a.widthMm - b.widthMm) <= tol * Math.max(a.widthMm, b.widthMm) + 1 &&
+  Math.abs(a.heightMm - b.heightMm) <= tol * Math.max(a.heightMm, b.heightMm) + 1;
+
+/** Puesto de una pieza extra dentro de su talle (por superficie): sirve para pasar el nombre a los otros talles. */
+function extraRank(rows: Row[], r: Row) {
+  return rows
+    .filter((x) => x.kind === "otra" && (x.sizeLabel ?? "") === (r.sizeLabel ?? ""))
+    .sort((a, b) => b.areaMm2 - a.areaMm2)
+    .indexOf(r);
+}
+
+/** Al importar: las piezas extra que miden igual que una ya guardada toman su nombre y copias. */
+function applySavedNames(rows: Row[], saved: SavedExtra[]): Row[] {
+  if (!saved.length) return rows;
+  return rows.map((r) => {
+    if (r.kind !== "otra") return r;
+    const sameTalle = saved.filter((x) => x.size.toUpperCase() === (r.sizeLabel ?? "").toUpperCase());
+    const hit = sameTalle.find((x) => sameSize(x, r)) ?? saved.find((x) => sameSize(x, r, 0.02));
+    return hit ? { ...r, name: hit.name, copies: hit.copies } : r;
+  });
+}
+
+function ModelDetail({ model, sizes, suggestions, saved }: { model: Model; sizes: Record<string, string[]>; suggestions: string[]; saved: SavedExtra[] }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -136,7 +175,7 @@ function ModelDetail({ model, sizes }: { model: Model; sizes: Record<string, str
     try {
       const isPdf = f.name.toLowerCase().endsWith(".pdf") || f.type === "application/pdf";
       const res = isPdf ? await importPdf(new Uint8Array(await f.arrayBuffer())) : importSvg(await f.text());
-      setRows(res.pieces.map((p, i) => ({ ...p, key: i })));
+      setRows(applySavedNames(res.pieces.map((p, i) => ({ ...p, key: i })), saved));
       // ¿Subieron un DISEÑO acá? Un solo juego de piezas, sin talles escritos
       // y con arte encima (formas ignoradas). El diseño va en el pedido.
       const sized = res.pieces.filter((p) => p.sizeLabel).length;
@@ -172,6 +211,20 @@ function ModelDetail({ model, sizes }: { model: Model; sizes: Record<string, str
   })();
 
   const setRow = (key: number, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  // Nombre o copias de una pieza extra: se pasa a la pieza del mismo puesto en
+  // los otros talles que todavía no tienen nombre (o tenían el mismo).
+  const setExtra = (key: number, patch: { name?: string; copies?: number }) =>
+    setRows((rs) => {
+      const r = rs.find((x) => x.key === key);
+      if (!r) return rs;
+      const rank = extraRank(rs, r);
+      return rs.map((x) => {
+        if (x.key === key) return { ...x, ...patch };
+        if (x.kind !== "otra" || (x.sizeLabel ?? "") === (r.sizeLabel ?? "") || extraRank(rs, x) !== rank) return x;
+        if (patch.name !== undefined && x.name && x.name !== r.name) return x;
+        return { ...x, ...patch };
+      });
+    });
   const renameGroup = (from: string, to: string) =>
     setRows((rs) => rs.map((r) => ((r.sizeLabel ?? "") === from ? { ...r, sizeLabel: to.trim().toUpperCase() || null } : r)));
 
@@ -179,15 +232,23 @@ function ModelDetail({ model, sizes }: { model: Model; sizes: Record<string, str
     startTransition(async () => {
       setError(null);
       try {
+        // Las piezas "otra" se guardan solo si tienen nombre (capucha, puño…).
         const use = rows
-          .filter((r) => r.kind !== "otra")
-          .map((r) => ({ ...r, sizeLabel: r.sizeLabel ?? (fallbackSize.trim().toUpperCase() || null) }));
+          .filter((r) => r.kind !== "otra" || !!r.name?.trim())
+          .map((r) => ({ ...r, name: r.kind === "otra" ? r.name!.trim() : null, sizeLabel: r.sizeLabel ?? (fallbackSize.trim().toUpperCase() || null) }));
         if (use.some((r) => !r.sizeLabel)) throw new Error("Hay piezas sin talle: escribilo en su grupo.");
         const bySize = new Map<string, Row[]>();
         for (const r of use) (bySize.get(r.sizeLabel!) ?? bySize.set(r.sizeLabel!, []).get(r.sizeLabel!)!).push(r);
         for (const [size, list] of bySize) {
-          const kinds = list.map((p) => p.kind);
-          if (new Set(kinds).size !== kinds.length) throw new Error(`En el talle ${size} hay dos piezas con el mismo tipo.`);
+          const kinds = list.map((p) => (p.kind === "otra" ? `otra:${p.name!.toLowerCase()}` : p.kind));
+          const dup = kinds.find((k, i) => kinds.indexOf(k) !== i);
+          if (dup) {
+            throw new Error(
+              dup.startsWith("otra:")
+                ? `En el talle ${size} hay dos piezas «${dup.slice(5)}». Si son iguales (dos puños), nombrá una sola y poné 2 copias; a la otra dejala sin nombre.`
+                : `En el talle ${size} hay dos piezas con el mismo tipo.`
+            );
+          }
         }
         const ext = file?.name.toLowerCase().endsWith(".pdf") ? "pdf" : "svg";
         const sourcePath = file ? await uploadToProduction(`moldes/${model.id}`, file, ext) : null;
@@ -196,6 +257,8 @@ function ModelDetail({ model, sizes }: { model: Model; sizes: Record<string, str
           use.map((p) => ({
             sizeLabel: p.sizeLabel!,
             kind: p.kind,
+            name: p.name,
+            copies: p.kind === "otra" ? Math.max(1, Math.min(10, Math.round(p.copies ?? 1))) : 1,
             outline: p.outline.map((q) => [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100] as [number, number]),
             widthMm: p.widthMm,
             heightMm: p.heightMm,
@@ -267,6 +330,16 @@ function ModelDetail({ model, sizes }: { model: Model; sizes: Record<string, str
             <Input label="Talle de las piezas sin talle" value={fallbackSize} onChange={(e) => setFallbackSize(e.target.value)} placeholder="L, 10, XXL…" />
           )}
         </div>
+        <datalist id="piezas-extra">
+          {suggestions.map((n) => (
+            <option key={n} value={n} />
+          ))}
+        </datalist>
+        {rows.some((r) => r.kind === "otra") && (
+          <p className="text-xs text-zinc-500">
+            Piezas «otra»: poné el nombre (Capucha, Puño, Cintura…) y cuántas se cortan por prenda. Al nombrar una, el mismo nombre pasa a esa pieza en los otros talles. Sin nombre no se guarda. La próxima vez que importes este modelo, las que midan igual se reconocen solas.
+          </p>
+        )}
         {notes.map((n) => (
           <p key={n} className="text-xs text-amber-700">{n}</p>
         ))}
@@ -300,6 +373,26 @@ function ModelDetail({ model, sizes }: { model: Model; sizes: Record<string, str
                       <option key={k.value} value={k.value}>{k.label}</option>
                     ))}
                   </select>
+                  {p.kind === "otra" && (
+                    <div className="flex items-center gap-1">
+                      <input
+                        list="piezas-extra"
+                        className="w-28 rounded-md border border-zinc-300 px-2 py-1 text-xs"
+                        placeholder="Nombre (o no usar)"
+                        value={p.name ?? ""}
+                        onChange={(e) => setExtra(p.key, { name: e.target.value })}
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        title="Cuántas se cortan por prenda"
+                        className="w-12 rounded-md border border-zinc-300 px-1 py-1 text-xs"
+                        value={p.copies ?? 1}
+                        onChange={(e) => setExtra(p.key, { copies: Number(e.target.value) || 1 })}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

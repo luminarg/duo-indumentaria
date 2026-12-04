@@ -201,6 +201,8 @@ export type PieceInput = {
   sizeLabel: string;
   kind: PieceKind;
   name?: string | null;
+  /** Cuántas se cortan por prenda (piezas extra: puños, bolsillos). */
+  copies?: number;
   outline: [number, number][];
   widthMm: number;
   heightMm: number;
@@ -214,6 +216,8 @@ export async function savePatternPieces(modelId: string, pieces: PieceInput[]) {
   const sizes = [...new Set(pieces.map((p) => p.sizeLabel))];
   const { error: delErr } = await supabase.from("pattern_pieces").delete().eq("model_id", modelId).in("size_label", sizes);
   if (delErr) throw new Error("No se pudieron reemplazar las piezas: " + delErr.message);
+  // La columna copies (migración 036) solo se manda si alguna pieza va más de una vez.
+  const withCopies = pieces.some((p) => (p.copies ?? 1) > 1);
   const { error } = await supabase.from("pattern_pieces").insert(
     pieces.map((p) => ({
       model_id: modelId,
@@ -224,9 +228,13 @@ export async function savePatternPieces(modelId: string, pieces: PieceInput[]) {
       width_mm: p.widthMm,
       height_mm: p.heightMm,
       source_file_path: p.sourceFilePath ?? null,
+      ...(withCopies ? { copies: Math.max(1, Math.min(10, Math.round(p.copies ?? 1))) } : {}),
     }))
   );
-  if (error) throw new Error("No se pudieron guardar las piezas: " + error.message);
+  if (error) {
+    const hint = /copies/.test(error.message) ? " (falta correr la migración 036_piezas_extra.sql)" : "";
+    throw new Error("No se pudieron guardar las piezas: " + error.message + hint);
+  }
   revalidatePath("/panel/produccion/moldes");
 }
 

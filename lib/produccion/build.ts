@@ -15,7 +15,7 @@ import type {
   TextStyle,
   Warning,
 } from "./types";
-import { isLeg, legFrontSide } from "./types";
+import { isLeg, legFrontSide, pieceKey } from "./types";
 
 /** Ancho en mm de un texto con alto de mayúsculas `capHeightMm`. */
 export const DEFAULT_FONT = "Helvetica-Bold";
@@ -347,7 +347,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         const w = measure(piece.sizeLabel, style.font, tag.heightMm);
         // El ruedo es la base de la pieza. Si esta pieza está dibujada al revés
         // respecto del talle base (puño o ruedo arriba), va arriba y dado vuelta.
-        const basePiece = base.find((p) => p.kind === piece.kind);
+        const basePiece = base.find((p) => pieceKey(p) === pieceKey(piece));
         const flipped = !!basePiece && rotatedVsBase(basePiece, piece);
         const pb = bbox(piece.outline);
         const pc = { x: (pb.minX + pb.maxX) / 2, y: (pb.minY + pb.maxY) / 2 };
@@ -407,8 +407,8 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       let bgClip: PrintPiece["backgroundClip"] = null;
       let neckT: Affine | null = null;
       if (design.background.mode === "piezas") {
-        const ref = design.background.pieces?.[piece.kind];
-        const basePiece = base.find((p) => p.kind === piece.kind);
+        const ref = design.background.pieces?.[pieceKey(piece)];
+        const basePiece = base.find((p) => pieceKey(p) === pieceKey(piece));
         if (ref && basePiece) {
           bgT = designToPiece(ref, basePiece, piece, { fit: design.background.fit ?? "ajustar" });
           neckT = neckBleedTransform(ref, basePiece, piece, { fit: design.background.fit ?? "ajustar" });
@@ -423,6 +423,10 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       // Mangas de color liso: sin el fondo, solo el color.
       const solidSleeve = !!design.background.sleeveColor && (piece.kind === "manga_izq" || piece.kind === "manga_der");
       if (solidSleeve) bgClip = [];
+      // Pieza extra (capucha, puño…) con el diseño en un solo lienzo: no tiene
+      // lugar en el armado, va del color de fondo.
+      if (piece.kind === "otra" && design.background.mode !== "piezas") bgClip = [];
+      const first = prints.length;
       prints.push({
         key: `${g.orderItemId}:${piece.id}`,
         piece,
@@ -439,6 +443,8 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         warnings: pieceWarnings,
       });
       warnings.push(...pieceWarnings);
+      // Piezas que se cortan más de una vez por prenda (puños, bolsillos).
+      for (let k = 2; k <= Math.min(10, piece.copies ?? 1); k++) prints.push({ ...prints[first], key: `${prints[first].key}#${k}` });
     }
   }
   return { prints, warnings, missingSizes: [...missing] };

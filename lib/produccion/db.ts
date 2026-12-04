@@ -13,6 +13,7 @@ export type PatternPieceRow = {
   outline: [number, number][];
   shoulder_point: [number, number] | null;
   baseline_y: number | string | null;
+  copies?: number | null;
 };
 
 export function pieceFromRow(r: PatternPieceRow): PatternPiece {
@@ -22,6 +23,7 @@ export function pieceFromRow(r: PatternPieceRow): PatternPiece {
     sizeLabel: r.size_label,
     kind: r.kind as PieceKind,
     name: r.name,
+    copies: Math.max(1, Number(r.copies) || 1),
     outline: r.outline.map(([x, y]) => ({ x, y })),
     shoulderPoint: r.shoulder_point ? { x: r.shoulder_point[0], y: r.shoulder_point[1] } : null,
     baselineY: r.baseline_y == null ? null : Number(r.baseline_y),

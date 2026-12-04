@@ -1036,3 +1036,39 @@ describe("escote en talles con moldería escalada de verdad", async () => {
     expect(neckBleedTransform(ref, base, piece("XL", "frente"))).toBeNull();
   });
 });
+
+describe("piezas extra con nombre (campera, buzo)", async () => {
+  const { pieceKey, pieceLabel } = await import("./types");
+  const { rectPoly: rp } = await import("./geometry");
+  const extras = (size: string): PatternPiece[] => [
+    { id: `puno-${size}`, modelId: "m", sizeLabel: size, kind: "otra", name: "Puño", copies: 2, outline: rp(0, 0, 250, 120) },
+    { id: `cap-${size}`, modelId: "m", sizeLabel: size, kind: "otra", name: "Capucha", copies: 1, outline: rp(0, 0, 300, 380) },
+  ];
+  const all = [...molds, ...extras("L"), ...extras("XL")];
+  it("clave y nombre", () => {
+    expect(pieceKey({ kind: "otra", name: " Capucha " })).toBe("otra:capucha");
+    expect(pieceKey({ kind: "frente" })).toBe("frente");
+    expect(pieceLabel({ kind: "otra", name: "Puño" })).toBe("Puño");
+  });
+  it("van al rollo con sus copias y del color de fondo si el diseño es un lienzo", () => {
+    const g = [{ orderItemId: "a", sizeLabel: "XL", variant: "jugador" } as GarmentRequest];
+    const { prints } = buildPrintPieces({ pieces: all, assembly: DEFAULT_ASSEMBLY, design, garments: g, measure: approxMeasurer });
+    const punos = prints.filter((p) => p.piece.name === "Puño");
+    expect(punos.length).toBe(2);
+    expect(new Set(punos.map((p) => p.key)).size).toBe(2);
+    expect(prints.filter((p) => p.piece.name === "Capucha").length).toBe(1);
+    expect(punos[0].backgroundClip).toEqual([]);
+    const L = nest(prints, DEFAULT_SETTINGS);
+    expect(L.placed.length).toBe(prints.length);
+  });
+  it("en modo piezas toman el arte de su pieza del diseño (por nombre)", () => {
+    const base = extras("L")[1];
+    const d = structuredClone(design);
+    d.baseSizeLabel = "L";
+    d.background = { ...d.background, mode: "piezas", filePath: "x.pdf", pieces: { "otra:capucha": { outline: base.outline, box: bbox(base.outline), rotation: 0, match: 1 } } };
+    const g = [{ orderItemId: "a", sizeLabel: "XL", variant: "jugador" } as GarmentRequest];
+    const { prints } = buildPrintPieces({ pieces: all, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
+    expect(prints.find((p) => p.piece.name === "Capucha")!.backgroundClip!.length).toBeGreaterThan(2);
+    expect(prints.find((p) => p.piece.name === "Puño")!.backgroundClip).toEqual([]);
+  });
+});
