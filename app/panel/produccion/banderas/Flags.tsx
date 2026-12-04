@@ -5,7 +5,7 @@ import { Card } from "../../../components/ui/Card";
 import { Button } from "../../../components/ui/Button";
 import { Input, Select } from "../../../components/ui/Input";
 import { freePiecePrints, readFreeFile, type FreeFile, type FreeFit, type FreePiece } from "@/lib/produccion/freePieces";
-import { nest, DEFAULT_SETTINGS } from "@/lib/produccion/nesting";
+import { nest, DEFAULT_SETTINGS, usedWidthMm } from "@/lib/produccion/nesting";
 import { exportRollPdf } from "@/lib/produccion/exportPdf";
 import { defaultDesignConfig } from "@/lib/produccion/defaults";
 import { validateLayout } from "@/lib/produccion/rollEdit";
@@ -113,7 +113,7 @@ export function Flags() {
       setLayout(L);
       const rotated = flags.filter((f) => (f.widthCm + 2 * f.hemCm) * 10 > usable).map((f) => f.name);
       setMessage(
-        `${prints.length} ${prints.length === 1 ? "bandera" : "banderas"}: ${(L.lengthMm / 1000).toFixed(2)} m de tela de ${fabricMm / 10} cm.` +
+        `${prints.length} ${prints.length === 1 ? "bandera" : "banderas"}: ${(L.lengthMm / 1000).toFixed(2)} m de tela de ${fabricMm / 10} cm (ancho máximo usado: ${(usedWidthMm(L) / 10).toFixed(1)} cm).` +
           (rotated.length ? ` Van giradas por ser más anchas que la tela: ${rotated.join(", ")}.` : "")
       );
       const png = await pdfToPngBlob(await pdfOf(L), 1600);

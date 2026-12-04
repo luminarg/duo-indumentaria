@@ -11,7 +11,7 @@ import { buildContext, contextGarments, designFiles, type ContextBuild } from "@
 import { ctxKey, findDesign, itemGroup, orderContexts, type GroupKey } from "@/lib/produccion/contexts";
 import { addCollarPanel } from "@/lib/produccion/collars";
 import { exportRollPdf, pdfMeasurer } from "@/lib/produccion/exportPdf";
-import { nest, DEFAULT_SETTINGS } from "@/lib/produccion/nesting";
+import { nest, DEFAULT_SETTINGS, usedWidthMm } from "@/lib/produccion/nesting";
 import { useFabricWidth } from "../useFabricWidth";
 import { FreePieces } from "../FreePieces";
 import { FabricWidthInput } from "../FabricWidthInput";
@@ -365,7 +365,7 @@ export function CombinedRoll({
         {layout && (
           <div className="flex flex-col gap-2">
             <p className="text-sm text-zinc-700">
-              <b>{(layout.lengthMm / 1000).toFixed(2)} m lineales</b> · {layout.placed.length} piezas · {layout.segments.length} paños de hasta {panoM} m
+              <b>{(layout.lengthMm / 1000).toFixed(2)} m lineales</b> · ancho máximo usado <b>{(usedWidthMm(layout) / 10).toFixed(1)} cm</b> · {layout.placed.length} piezas · {layout.segments.length} paños de hasta {panoM} m
             </p>
             <div className="max-h-[700px] overflow-y-auto">
               <RollEditor layout={layout} onChange={setLayout} labelOf={orderOf} />

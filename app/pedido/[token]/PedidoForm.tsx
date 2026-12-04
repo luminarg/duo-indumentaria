@@ -25,7 +25,7 @@ function formatMoney(value: number) {
 }
 
 function rowsTotal(rows: Row[]) {
-  return rows.reduce((sum, r) => sum + r.quantity, 0);
+  return rows.reduce((sum, r) => sum + (r.size.trim() !== "" && r.quantity > 0 ? r.quantity : 0), 0);
 }
 
 type Resource = {
@@ -53,6 +53,36 @@ function isImage(name: string | null) {
 // false = el cliente solo indica cantidad por talle.
 function isIndividualMode(req: Requirement) {
   return req.requiresNumber || req.requiresName;
+}
+
+// Una fila cuenta solo si tiene talle y cantidad mayor a cero. Las filas
+// vacías o en 0 se ignoran: así el cliente puede desistir de un artículo.
+function isCountedRow(r: Row) {
+  return r.size.trim() !== "" && r.quantity > 0;
+}
+
+// Fila a medio cargar (nombre/número/cantidad pero sin talle): se avisa.
+function isIncompleteRow(r: Row) {
+  return r.size.trim() === "" && r.quantity > 0 && (r.individualName.trim() !== "" || r.individualNumber.trim() !== "");
+}
+
+function NotOrdering({ onUndo, label }: { onUndo: () => void; label: string }) {
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-md bg-zinc-50 px-3 py-2 text-sm text-zinc-500">
+      <span>No vas a pedir este artículo.</span>
+      <button type="button" onClick={onUndo} className="text-sm font-medium text-zinc-900 underline">
+        {label}
+      </button>
+    </div>
+  );
+}
+
+function DropButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="self-start text-xs text-red-600 underline">
+      No voy a pedir este artículo
+    </button>
+  );
 }
 
 function initRowsFor(req: Requirement): Row[] {
@@ -114,11 +144,11 @@ function IndividualRequirementFields({
         <span className="font-medium text-zinc-700">Subtotal: {formatMoney(req.unitPrice * rowsTotal(rows))}</span>
       </div>
       <SizeGuide sizes={req.sizes} />
+      {rows.length === 0 && <NotOrdering onUndo={addRow} label="Agregar una persona" />}
       {rows.map((row, index) => (
         <div key={index} className="grid grid-cols-2 gap-2 rounded-md border border-zinc-200 p-3 sm:grid-cols-4">
           {req.sizes.length > 0 ? (
             <select
-              required
               className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
               value={row.size}
               onChange={(e) => update(index, { size: e.target.value })}
@@ -132,7 +162,6 @@ function IndividualRequirementFields({
             </select>
           ) : (
             <input
-              required
               className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
               placeholder="Talle"
               value={row.size}
@@ -162,23 +191,24 @@ function IndividualRequirementFields({
           <div className="flex items-center gap-2">
             <input
               type="number"
-              min={1}
+              min={0}
               className="w-full rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
               placeholder="Cant."
               value={row.quantity}
               onChange={(e) => update(index, { quantity: Number(e.target.value) })}
             />
-            {rows.length > 1 && (
-              <button type="button" onClick={() => removeRow(index)} className="text-xs text-red-600">
-                Quitar
-              </button>
-            )}
+            <button type="button" onClick={() => removeRow(index)} className="text-xs text-red-600">
+              Quitar
+            </button>
           </div>
         </div>
       ))}
-      <button type="button" onClick={addRow} className="self-start text-sm font-medium text-zinc-900 underline">
-        + Agregar otra persona
-      </button>
+      {rows.length > 0 && (
+        <button type="button" onClick={addRow} className="self-start text-sm font-medium text-zinc-900 underline">
+          + Agregar otra persona
+        </button>
+      )}
+      {rows.length > 0 && <DropButton onClick={() => onChange([])} />}
     </fieldset>
   );
 }
@@ -208,7 +238,7 @@ function AggregateRequirementFields({
           <span className="font-medium text-zinc-700">Subtotal: {formatMoney(req.unitPrice * rowsTotal(rows))}</span>
         </div>
         <SizeGuide sizes={req.sizes} />
-        <p className="text-xs text-zinc-500">Indicá cuántas unidades necesitás de cada talle.</p>
+        <p className="text-xs text-zinc-500">Indicá cuántas unidades necesitás de cada talle (0 si no va).</p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {rows.map((row, index) => (
             <label key={row.size} className="flex items-center justify-between gap-2 rounded-md border border-zinc-200 px-2 py-1.5 text-sm">
@@ -223,6 +253,7 @@ function AggregateRequirementFields({
             </label>
           ))}
         </div>
+        {rowsTotal(rows) > 0 && <DropButton onClick={() => onChange(rows.map((r) => ({ ...r, quantity: 0 })))} />}
       </fieldset>
     );
   }
@@ -242,10 +273,10 @@ function AggregateRequirementFields({
         <span className="font-medium text-zinc-700">Subtotal: {formatMoney(req.unitPrice * rowsTotal(rows))}</span>
       </div>
       <p className="text-xs text-zinc-500">Indicá talle y cantidad.</p>
+      {rows.length === 0 && <NotOrdering onUndo={addRow} label="Agregar un talle" />}
       {rows.map((row, index) => (
         <div key={index} className="grid grid-cols-2 gap-2">
           <input
-            required
             className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
             placeholder="Talle"
             value={row.size}
@@ -254,23 +285,24 @@ function AggregateRequirementFields({
           <div className="flex items-center gap-2">
             <input
               type="number"
-              min={1}
+              min={0}
               className="w-full rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
               placeholder="Cant."
               value={row.quantity}
               onChange={(e) => update(index, { quantity: Number(e.target.value) })}
             />
-            {rows.length > 1 && (
-              <button type="button" onClick={() => removeRow(index)} className="text-xs text-red-600">
-                Quitar
-              </button>
-            )}
+            <button type="button" onClick={() => removeRow(index)} className="text-xs text-red-600">
+              Quitar
+            </button>
           </div>
         </div>
       ))}
-      <button type="button" onClick={addRow} className="self-start text-sm font-medium text-zinc-900 underline">
-        + Agregar otro talle
-      </button>
+      {rows.length > 0 && (
+        <button type="button" onClick={addRow} className="self-start text-sm font-medium text-zinc-900 underline">
+          + Agregar otro talle
+        </button>
+      )}
+      {rows.length > 0 && <DropButton onClick={() => onChange([])} />}
     </fieldset>
   );
 }
@@ -323,10 +355,12 @@ export function PedidoForm({
 
   const sizeSummary = useMemo(() => {
     const rows = requirements.flatMap((req) =>
-      (rowsByRequirement[req.id] ?? []).map((r) => ({ product: req.description, size: r.size, quantity: r.quantity }))
+      (rowsByRequirement[req.id] ?? [])
+        .filter(isCountedRow)
+        .map((r) => ({ product: req.description, size: r.size, quantity: r.quantity }))
     );
     if (showLegacy) {
-      rows.push(...legacyRows.map((r) => ({ product: "Otras prendas", size: r.size, quantity: r.quantity })));
+      rows.push(...legacyRows.filter(isCountedRow).map((r) => ({ product: "Otras prendas", size: r.size, quantity: r.quantity })));
     }
     return summarizeBySizeAndProduct(rows);
   }, [requirements, rowsByRequirement, showLegacy, legacyRows]);
@@ -340,11 +374,15 @@ export function PedidoForm({
     setSuccess(false);
     setConfirmedTotals(null);
 
+    const incomplete = requirements.find((req) => (rowsByRequirement[req.id] ?? []).some(isIncompleteRow));
+    if (incomplete) {
+      setError(`Falta elegir el talle en "${incomplete.description}". Si no va, tocá "Quitar".`);
+      return;
+    }
+
     const requirementPayload: SubmitPedidoInput["requirements"] = requirements.map((req) => {
       const rows = rowsByRequirement[req.id] ?? [];
-      const filtered = isIndividualMode(req)
-        ? rows.filter((r) => r.size.trim() !== "")
-        : rows.filter((r) => r.size.trim() !== "" && r.quantity > 0);
+      const filtered = rows.filter(isCountedRow);
       return {
         requirementId: req.id,
         rows: filtered.map((r) => ({
@@ -360,7 +398,7 @@ export function PedidoForm({
       requirementPayload.push({
         requirementId: null,
         rows: legacyRows
-          .filter((r) => r.size.trim() !== "")
+          .filter(isCountedRow)
           .map((r) => ({
             size: r.size,
             individualName: r.individualName,
@@ -500,7 +538,6 @@ export function PedidoForm({
               {legacyRows.map((row, index) => (
                 <div key={index} className="grid grid-cols-2 gap-2 rounded-md border border-zinc-200 p-3 sm:grid-cols-4">
                   <input
-                    required
                     className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
                     placeholder="Talle"
                     value={row.size}
@@ -531,7 +568,7 @@ export function PedidoForm({
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
-                      min={1}
+                      min={0}
                       className="w-full rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
                       placeholder="Cant."
                       value={row.quantity}
@@ -541,15 +578,13 @@ export function PedidoForm({
                         )
                       }
                     />
-                    {legacyRows.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setLegacyRows((prev) => prev.filter((_, i) => i !== index))}
-                        className="text-xs text-red-600"
-                      >
-                        Quitar
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setLegacyRows((prev) => prev.filter((_, i) => i !== index))}
+                      className="text-xs text-red-600"
+                    >
+                      Quitar
+                    </button>
                   </div>
                 </div>
               ))}

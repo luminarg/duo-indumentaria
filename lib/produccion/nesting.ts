@@ -453,3 +453,14 @@ function nestOrdered(units: Unit[], usable: number, maxLen: number, settings: Pr
 }
 
 
+
+/**
+ * Ancho máximo que ocupan las piezas en el rollo (desde el borde 0 hasta la
+ * pieza que más se acerca al otro borde), en mm. No cuenta las tiras de
+ * cuello, que se dibujan a lo ancho de todo el rollo.
+ */
+export function usedWidthMm(layout: { placed: { outer: { x: number }[] }[] }): number {
+  let max = 0;
+  for (const p of layout.placed) for (const q of p.outer) if (q.x > max) max = q.x;
+  return max;
+}

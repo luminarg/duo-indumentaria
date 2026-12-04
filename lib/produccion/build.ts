@@ -161,6 +161,57 @@ export function designToPiece(
   return flipped ? compose(m, rot) : m;
 }
 
+/** Cruces de la vertical x con el contorno: el más alto por debajo del hombro es el fondo del escote. */
+function neckDepth(outline: Poly, x: number, topY: number): number {
+  let best = Infinity;
+  for (let i = 0; i < outline.length; i++) {
+    const p = outline[i], q = outline[(i + 1) % outline.length];
+    if ((p.x - x) * (q.x - x) > 0 || p.x === q.x) continue;
+    const y = p.y + ((x - p.x) / (q.x - p.x)) * (q.y - p.y);
+    if (y > topY + 0.5 && y < best) best = y;
+  }
+  return Number.isFinite(best) ? best - topY : 0;
+}
+
+/**
+ * Sangrado del escote (frente y espalda). Al escalar el arte del talle base a
+ * otro talle, el ancho se estira con el cuerpo pero el escote crece mucho
+ * menos: el agujero del cuello del arte queda más grande que el de la pieza y,
+ * en el punto alto del hombro, el arte no llega a la línea del cuello (unos
+ * 10-15 mm en talles grandes). Esta transformación (que se aplica DESPUÉS de
+ * designToPiece) achica el arte alrededor del centro de la pieza para que su
+ * escote coincida con el de la pieza: se dibuja debajo, solo para completar.
+ * Devuelve null si no hace falta.
+ */
+export function neckBleedTransform(
+  ref: NonNullable<DesignConfig["background"]["pieces"]>[PieceKind],
+  base: PatternPiece,
+  target: PatternPiece,
+  opts: { fit?: "ajustar" | "ancho" } = {}
+): Affine | null {
+  if (!ref || (target.kind !== "frente" && target.kind !== "espalda")) return null;
+  const flipped = rotatedVsBase(base, target);
+  const tb = bbox(target.outline);
+  const center = { x: (tb.minX + tb.maxX) / 2, y: (tb.minY + tb.maxY) / 2 };
+  const upright = flipped ? { ...target, outline: target.outline.map((p) => ({ x: 2 * center.x - p.x, y: 2 * center.y - p.y })), shoulderPoint: undefined } : target;
+  const bb = bbox(base.outline);
+  const sx = (tb.maxX - tb.minX) / (bb.maxX - bb.minX);
+  const topB = shoulderTop(base), topT = shoulderTop(upright);
+  const sy = opts.fit === "ancho" ? sx : (tb.maxY - topT.y) / (bb.maxY - topB.y || 1);
+  const cxB = (bb.minX + bb.maxX) / 2, cxT = center.x;
+  const dB = Math.abs(topB.x - cxB) * sx, dT = Math.abs(topT.x - cxT);
+  if (dB < 5 || dT < 5) return null;
+  const fx = dT / dB;
+  const depB = neckDepth(base.outline, cxB, topB.y) * sy, depT = neckDepth(upright.outline, cxT, topT.y);
+  const fy = depB > 3 && depT > 3 ? depT / depB : 1;
+  if (Math.abs(fx - 1) < 0.003 && Math.abs(fy - 1) < 0.003) return null;
+  // En la pieza derecha: x alrededor del centro, y alrededor del punto alto del hombro.
+  const u: Affine = { a: fx, b: 0, c: 0, d: fy, e: cxT * (1 - fx), f: topT.y * (1 - fy) };
+  if (!flipped) return u;
+  const rot: Affine = { a: -1, b: 0, c: 0, d: -1, e: 2 * center.x, f: 2 * center.y };
+  return compose(compose(rot, u), rot);
+}
+
 const flipCache = new WeakMap<PatternPiece, Map<PatternPiece, boolean>>();
 /** ¿La pieza del talle está dibujada girada 180° respecto de la del talle base? (comparando formas normalizadas) */
 export function rotatedVsBase(base: PatternPiece, target: PatternPiece): boolean {
@@ -354,11 +405,13 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       const t = c.t.get(piece.id);
       let bgT: Affine = t ? backgroundTransform(design.background, t, c.scale) : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
       let bgClip: PrintPiece["backgroundClip"] = null;
+      let neckT: Affine | null = null;
       if (design.background.mode === "piezas") {
         const ref = design.background.pieces?.[piece.kind];
         const basePiece = base.find((p) => p.kind === piece.kind);
         if (ref && basePiece) {
           bgT = designToPiece(ref, basePiece, piece, { fit: design.background.fit ?? "ajustar" });
+          neckT = neckBleedTransform(ref, basePiece, piece, { fit: design.background.fit ?? "ajustar" });
           // 1,5 mm hacia adentro: deja afuera la línea de la pieza dibujada en el
           // diseño (si no, aparece como un filete oscuro al escalar). Ese borde
           // cae en la costura y queda cubierto por el color de fondo.
@@ -377,6 +430,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         sizeGroup: group,
         backgroundTransform: bgT,
         backgroundClip: bgClip,
+        ...(neckT && !solidSleeve ? { neckBleed: neckT } : {}),
         bgFile: solidSleeve ? null : (design.background.filePath ?? null),
         bgColor: solidSleeve ? design.background.sleeveColor! : (design.background.color ?? null),
         elements,

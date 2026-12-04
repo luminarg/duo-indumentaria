@@ -27,7 +27,7 @@ import { shoulderTop } from "@/lib/produccion/rules";
 import { uploadOrderResource } from "../../pedidos/actions";
 import { pdfPrimitives } from "@/lib/produccion/pdfImport";
 import { detectDesignPieces } from "@/lib/produccion/designDetect";
-import { DEFAULT_SETTINGS, nest } from "@/lib/produccion/nesting";
+import { DEFAULT_SETTINGS, nest, usedWidthMm } from "@/lib/produccion/nesting";
 import { useFabricWidth } from "../useFabricWidth";
 import { FreePieces } from "../FreePieces";
 import { FabricWidthInput } from "../FabricWidthInput";
@@ -38,8 +38,9 @@ import Link from "next/link";
 import { elementDefaults, type GarmentKind } from "@/lib/produccion/defaults";
 import { cn } from "@/lib/cn";
 import { isLeg } from "@/lib/produccion/types";
+import { copyLayoutParams } from "@/lib/produccion/copyParams";
 import { GROUP_LABEL, ctxKey, findDesign, itemGroup, orderContexts, type GroupKey } from "@/lib/produccion/contexts";
-import { deleteDesignTemplate, listDesignTemplates, listProductionFonts, saveDesignTemplate, saveDesign, saveJob, saveJobLayout, saveLayout, signedProductionUrls } from "../actions";
+import { deleteDesignTemplate, deleteProductionFont, listDesignTemplates, listProductionFonts, saveDesignTemplate, saveDesign, saveJob, saveJobLayout, saveLayout, signedProductionUrls } from "../actions";
 import { downloadProductionFiles, uploadFont, uploadToProduction } from "../upload";
 import { PiecePreview, type FontInfo } from "../Previews";
 import { RollEditor } from "../RollEditor";
@@ -134,6 +135,13 @@ export function ProductionWorkbench(props: {
     const comps = componentsFor(reqId);
     const cid = comps.some((c) => c.id === compId) ? compId : (comps[0]?.id ?? "");
     const c = contextFor(reqId, cid, v, g);
+    // Artículo todavía sin diseño guardado: arranca con la ubicación, tamaños y
+    // fuentes del que se estaba viendo (si es la misma clase de prenda).
+    const hasOwn = !!findDesign(designs, reqId, cid, v, g) || (!!g && !!findDesign(designs, reqId, cid, v, ""));
+    if (!hasOwn && garmentKindOf(c.modelId) === garmentKindOf(modelId)) {
+      c.config = copyLayoutParams(c.config, config);
+      setMessage("Este artículo no tenía diseño guardado: arranca con la ubicación, tamaños y fuentes del anterior. Cargá su PDF base, revisá y guardá.");
+    }
     setRequirementId(reqId);
     setComponentId(cid);
     setVariant(v);
@@ -141,6 +149,33 @@ export function ProductionWorkbench(props: {
     setModelId(c.modelId);
     setConfig(c.config);
     setLayout(null);
+  };
+
+  // Diseños guardados de otros artículos del pedido (para copiar sus parámetros).
+  const copySources = useMemo(() => {
+    const latest = new Map<string, DesignRow>();
+    for (const d of designs) {
+      const k = ctxKey(d.requirement_id ?? "", d.component_id ?? "", d.variant, (d.size_group ?? "") as GroupKey);
+      const prev = latest.get(k);
+      if (!prev || d.version > prev.version) latest.set(k, d);
+    }
+    return [...latest.entries()].map(([key, d]) => {
+      const req = requirements.find((r) => r.id === (d.requirement_id ?? ""));
+      const comp = (props.components ?? []).find((c) => c.id === (d.component_id ?? ""));
+      const g = (d.size_group ?? "") as GroupKey;
+      const label = [req?.description ?? "Prendas", comp?.name, d.variant === "arquero" ? "arquero" : null, g ? GROUP_LABEL[g] : null].filter(Boolean).join(" · ");
+      return { key, label, design: d };
+    });
+  }, [designs, requirements, props.components]);
+  const copyFrom = (key: string) => {
+    const src = copySources.find((x) => x.key === key);
+    if (!src) return;
+    const mid = src.design.model_id ?? modelId;
+    const base = models.find((m) => m.id === mid)?.base_size_label;
+    const srcConfig = normalizeConfig(src.design.config, base, garmentKindOf(mid));
+    setConfig((c) => copyLayoutParams(c, srcConfig));
+    setLayout(null);
+    setMessage(`Copié ubicación, tamaños y fuentes de «${src.label}». Revisá y guardá el diseño.`);
   };
 
   // Fuentes: la biblioteca (lista) y los bytes de las que usa el diseño.
@@ -453,6 +488,18 @@ export function ProductionWorkbench(props: {
     });
     return path;
   };
+  const onFontDelete = async (path: string): Promise<boolean> => {
+    const name = fontList.find((f) => f.path === path)?.name ?? path;
+    if (!window.confirm(`¿Borrar la fuente "${name}"? Los diseños que la usen pasan a Helvetica Bold.`)) return false;
+    let ok = false;
+    await run("Borrando la fuente…", async () => {
+      await deleteProductionFont(path);
+      setFontList(await listProductionFonts());
+      setMessage(`Fuente borrada: ${name}`);
+      ok = true;
+    });
+    return ok;
+  };
 
   const onSaveDesign = () =>
     startTransition(async () => {
@@ -705,7 +752,7 @@ export function ProductionWorkbench(props: {
         </p>
       )}
 
-      <Card className="grid gap-4 md:grid-cols-5">
+      <Card className="grid gap-4 md:grid-cols-6">
         {!job && (
         <Select label="Artículo del pedido" value={requirementId} onChange={(e) => selectContext(e.target.value, componentId, variant)}>
           {requirements.map((r) => (
@@ -749,6 +796,23 @@ export function ProductionWorkbench(props: {
           ))}
           <option value={SAMPLE}>Moldes de prueba</option>
         </Select>
+        {!job && copySources.some((x) => x.key !== ctxKey(requirementId, componentId, variant, sizeGroup)) && (
+          <Select
+            label="Copiar parámetros de"
+            value=""
+            onChange={(e) => e.target.value && copyFrom(e.target.value)}
+            hint="Ubicación y tamaño de elementos, número, nombre, talle y fuentes. No toca el PDF base."
+          >
+            <option value="">Elegí un artículo…</option>
+            {copySources
+              .filter((x) => x.key !== ctxKey(requirementId, componentId, variant, sizeGroup))
+              .map((x) => (
+                <option key={x.key} value={x.key}>
+                  {x.label}
+                </option>
+              ))}
+          </Select>
+        )}
         <div className="flex flex-col gap-1 text-xs text-zinc-500">
           <span className="font-medium">Prendas</span>
           <span className="text-sm text-zinc-900">
@@ -771,7 +835,7 @@ export function ProductionWorkbench(props: {
       )}
 
       <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onCollarFile={onCollarFile} garmentCount={garments.length} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
+        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
           template={{ canvas, custom: customTemplates, onUpload: onTemplateUpload, onDelete: onTemplateDelete }} />
 
         <div className="flex flex-col gap-4">
@@ -915,7 +979,8 @@ export function ProductionWorkbench(props: {
             {layout && (
               <div className="mt-3 flex flex-col gap-3">
                 <p className="text-sm text-zinc-700">
-                  <b>{(layout.lengthMm / 1000).toFixed(2)} m lineales</b> en {layout.settings.rollWidthMm} mm · {layout.placed.length} piezas ·{" "}
+                  <b>{(layout.lengthMm / 1000).toFixed(2)} m lineales</b> en {layout.settings.rollWidthMm} mm · ancho máximo usado{" "}
+                  <b>{(usedWidthMm(layout) / 10).toFixed(1)} cm</b> · {layout.placed.length} piezas ·{" "}
                   {layout.segments.length} {layout.segments.length === 1 ? "paño" : "paños"} de hasta {panoM} m ({pdfLayout === "lado" ? `en el PDF van uno al lado del otro, separados ${gapCm} cm` : "una página del PDF por paño"}; ninguna pieza queda partida)
                 </p>
                 <ul className="text-xs text-zinc-600">
@@ -1071,6 +1136,7 @@ function DesignForm({
   onIndicatorFile,
   fonts,
   onFontFile,
+  onFontDelete,
   onCollarFile,
   garmentCount,
   template,
@@ -1084,6 +1150,7 @@ function DesignForm({
   onIndicatorFile: (f: File) => void;
   fonts: FontEntry[];
   onFontFile: (f: File) => Promise<string | null>;
+  onFontDelete: (path: string) => Promise<boolean>;
   onCollarFile: (f: File) => void;
   garmentCount: number;
   hasLegs: boolean;
@@ -1091,7 +1158,7 @@ function DesignForm({
   template: { canvas: CanvasInfo; custom: CustomTemplate[]; onUpload: (f: File, name: string) => void; onDelete: (id: string) => void };
 }) {
   const fontSelect = (label: string, value: string | undefined, set: (font: string) => void) => (
-    <FontSelect label={label} value={value} fonts={fonts} onChange={set} onUpload={async (f) => { const p = await onFontFile(f); if (p) set(p); }} />
+    <FontSelect label={label} value={value} fonts={fonts} onChange={set} onUpload={async (f) => { const p = await onFontFile(f); if (p) set(p); }} onDelete={async (p) => { if (await onFontDelete(p)) set("Helvetica-Bold"); }} />
   );
   // Elementos recién agregados: mientras no se toque su ubicación, la
   // etiqueta decide dónde va (escudo/marca o duo, en remera o short).
@@ -1391,7 +1458,14 @@ function DesignForm({
                 )}
               </div>
             )}
-            <p className="text-xs font-medium text-zinc-500">En la remera (frente):</p>
+            <Select
+              label="En la remera va en"
+              value={config.sizeIndicator.pieceKind === "espalda" ? "espalda" : "frente"}
+              onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, pieceKind: e.target.value as PieceKind } }))}
+            >
+              <option value="frente">Frente</option>
+              <option value="espalda">Espalda</option>
+            </Select>
             <Select label="Lado" value={config.sizeIndicator.side} onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, side: e.target.value as WearerSide } }))}>
               {SIDE_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
@@ -1473,12 +1547,14 @@ function FontSelect({
   fonts,
   onChange,
   onUpload,
+  onDelete,
 }: {
   label: string;
   value: string | undefined;
   fonts: FontEntry[];
   onChange: (font: string) => void;
   onUpload: (f: File) => void;
+  onDelete: (path: string) => void;
 }) {
   const inputId = "font-" + useId().replace(/:/g, "");
   const current = value || "Helvetica-Bold";
@@ -1513,6 +1589,11 @@ function FontSelect({
           e.target.value = "";
         }}
       />
+      {fonts.some((f) => f.path === current) && (
+        <button type="button" onClick={() => onDelete(current)} className="mt-0.5 self-start text-[11px] text-red-600 hover:underline">
+          Borrar esta fuente
+        </button>
+      )}
     </div>
   );
 }

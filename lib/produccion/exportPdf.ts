@@ -15,6 +15,7 @@ import {
   lineTo,
   closePath,
   clip,
+  clipEvenOdd,
   endPath,
   fill,
   PDFOperator,
@@ -225,6 +226,18 @@ async function createPainter(doc: PDFDocument, background: BackgroundRule, asset
     if (bgPage && !(clipCanvas && clipCanvas.length === 0)) {
       // Lienzo del diseño → pieza. En modo "piezas" se recorta además por la
       // pieza del diseño, así no entra el contorno ni el arte de otra pieza.
+      if (clipCanvas && clipCanvas.length > 2 && !print.noBleed && print.neckBleed) {
+        // Escote: el arte achicado para que su cuello coincida con el de esta
+        // pieza (si no, en el punto alto del hombro queda una franja sin arte).
+        // Solo donde el arte de arriba no llega (recorte par-impar): si el arte
+        // tiene partes transparentes, esta copia no se ve a través.
+        const nt = compose(print.backgroundTransform, print.neckBleed);
+        const back = invA(nt);
+        const covered = clipCanvas.map((q) => apply(back, apply(print.backgroundTransform, q)));
+        const hole = offset(covered, -0.4) ?? covered;
+        page.pushOperators(pushGraphicsState(), cm(print.neckBleed), cm(print.backgroundTransform), ...pathOps(clipCanvas), ...pathOps(hole), clipEvenOdd(), endPath());
+        page.pushOperators(...artOps(page, bgPage, embeddedToCanvas(bgPage), compose(nt, pieceToPage), clipCanvas, hole), popGraphicsState());
+      }
       if (clipCanvas && clipCanvas.length > 2 && !print.noBleed) {
         // Sangrado: abajo, una copia del arte de esta pieza agrandada un 6 %
         // desde su centro. Si la pieza de otro talle no coincide exacto con

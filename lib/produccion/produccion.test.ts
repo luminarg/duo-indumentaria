@@ -959,3 +959,80 @@ describe("short", () => {
     expect(izq.texts.some((t) => t.kind === "talle")).toBe(true);
   });
 });
+
+describe("copiar parámetros entre artículos", async () => {
+  const { copyLayoutParams } = await import("./copyParams");
+  it("copia ubicación, tamaño, número y fuentes; deja el fondo y el arte propio", () => {
+    const src = defaultDesignConfig("remera");
+    src.elements[0] = { ...src.elements[0], label: "Escudo", fromSideUnits: 2.2, widthMm: { nino: 50, adulto: 77 }, filePath: "esc-a.pdf" };
+    src.number.style.font = "fuentes/Num--1.ttf";
+    src.sizeIndicator.pieceKind = "espalda";
+    src.background.filePath = "fondo-a.pdf";
+    const dst = defaultDesignConfig("remera");
+    dst.elements[0] = { ...dst.elements[0], label: "escudo", filePath: "esc-b.pdf", aspect: 1.3 };
+    dst.background.filePath = "fondo-b.pdf";
+    const out = copyLayoutParams(dst, src);
+    expect(out.background.filePath).toBe("fondo-b.pdf");
+    expect(out.elements[0].fromSideUnits).toBe(2.2);
+    expect(out.elements[0].widthMm.adulto).toBe(77);
+    expect(out.elements[0].filePath).toBe("esc-b.pdf");
+    expect(out.elements[0].aspect).toBe(1.3);
+    expect(out.number.style.font).toBe("fuentes/Num--1.ttf");
+    expect(out.sizeIndicator.pieceKind).toBe("espalda");
+    // no comparte objetos con el origen
+    out.number.style.font = "x";
+    expect(src.number.style.font).toBe("fuentes/Num--1.ttf");
+  });
+});
+
+describe("ancho usado del rollo", async () => {
+  const { usedWidthMm } = await import("./nesting");
+  it("es el borde más lejano de las piezas", () => {
+    const g: GarmentRequest[] = [{ orderItemId: "a", sizeLabel: "L", variant: "jugador" } as GarmentRequest];
+    const prints = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design, garments: g, measure: approxMeasurer }).prints;
+    const L = nest(prints, DEFAULT_SETTINGS);
+    const w = usedWidthMm(L);
+    expect(w).toBeGreaterThan(0);
+    expect(w).toBeLessThanOrEqual(DEFAULT_SETTINGS.rollWidthMm + 1e-6);
+    expect(w).toBeCloseTo(Math.max(...L.placed.flatMap((p) => p.outer.map((q) => q.x))), 6);
+  });
+});
+
+describe("escote en talles con moldería escalada de verdad", async () => {
+  const { designToPiece, neckBleedTransform } = await import("./build");
+  const { pointInPolygon } = await import("./geometry");
+  it("el arte llega a la línea del cuello aunque el escote crezca menos que el cuerpo", () => {
+    for (const kind of ["frente", "espalda"] as const) {
+      const base = piece("L", kind);
+      const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
+      const bb0 = bbox(base.outline), cx0 = (bb0.minX + bb0.maxX) / 2, top0 = shoulderTop(base);
+      const d0 = Math.abs(top0.x - cx0);
+      // Talle grande: el escote crece 3 %, el cuerpo 18 % (como en una moldería graduada).
+      const t: PatternPiece = {
+        ...base,
+        sizeLabel: "XL",
+        shoulderPoint: undefined,
+        outline: base.outline.map((p) => {
+          const dx = p.x - cx0, a = Math.abs(dx);
+          const nx = a <= d0 ? a * 1.03 : d0 * 1.03 + (a - d0) * 1.18;
+          return { x: cx0 + Math.sign(dx) * nx, y: top0.y + (p.y - top0.y) * 1.05 };
+        }),
+      };
+      const m = designToPiece(ref, base, t);
+      const n = neckBleedTransform(ref, base, t)!;
+      expect(n).not.toBeNull();
+      const clip = offset(base.outline, -1.5)!;
+      const main = clip.map((p) => apply(m, p));
+      const neck = clip.map((p) => apply(compose(m, n), p));
+      const top = shoulderTop(t);
+      const near = offset(t.outline, -2.5)!.filter((p) => p.y < top.y + 120);
+      expect(near.filter((p) => !pointInPolygon(p, main)).length).toBeGreaterThan(0); // antes quedaba un hueco
+      expect(near.filter((p) => !pointInPolygon(p, main) && !pointInPolygon(p, neck)).length).toBe(0);
+    }
+  });
+  it("en la moldería de prueba (escalada pareja) no hace falta", () => {
+    const base = piece("L", "frente");
+    const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
+    expect(neckBleedTransform(ref, base, piece("XL", "frente"))).toBeNull();
+  });
+});

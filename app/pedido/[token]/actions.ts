@@ -9,7 +9,7 @@ const rowSchema = z.object({
   size: z.string().min(1, "Falta el talle"),
   individualName: z.string().optional(),
   individualNumber: z.string().optional(),
-  quantity: z.coerce.number().int().min(1),
+  quantity: z.coerce.number().int().min(0),
 });
 
 // Un "requirement" = un artículo del presupuesto (ej. "Remera") con sus
@@ -31,8 +31,8 @@ const submitSchema = z
     generalNotes: z.string().optional(),
     requirements: z.array(requirementSchema),
   })
-  .refine((data) => data.requirements.some((r) => r.rows.length > 0), {
-    message: "Cargá al menos una prenda",
+  .refine((data) => data.requirements.some((r) => r.rows.some((row) => row.quantity > 0)), {
+    message: "Cargá al menos una prenda. Si no vas a pedir nada, escribinos.",
   });
 
 export type SubmitPedidoInput = z.infer<typeof submitSchema>;
@@ -91,8 +91,10 @@ export async function submitPedido(input: SubmitPedidoInput) {
   // Reemplaza los items cargados (simple: borra e inserta de nuevo).
   await supabase.from("order_items").delete().eq("order_id", order.id);
 
+  // Las filas en 0 no se guardan: el artículo del que el cliente desistió
+  // queda sin unidades y no suma al total ni a la cuenta.
   const itemsToInsert = data.requirements.flatMap((req) =>
-    req.rows.map((row) => ({
+    req.rows.filter((row) => row.quantity > 0).map((row) => ({
       order_id: order.id,
       requirement_id: req.requirementId,
       individual_name: row.individualName || null,
