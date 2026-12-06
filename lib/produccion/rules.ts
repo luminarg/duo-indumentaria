@@ -114,3 +114,17 @@ export function safeZoneOverflow(piece: PatternPiece, center: Pt, w: number, h: 
   if (!inner) return w * h;
   return areaOutside(rect, inner);
 }
+
+/** Frente partido (campera con cierre): el borde del centro es un recto largo. "min" = a la izquierda del dibujo. */
+export function halfFrontCenterSide(p: { outline: { x: number; y: number }[] }): "min" | "max" | null {
+  const xs = p.outline.map((q) => q.x), ys = p.outline.map((q) => q.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), H = Math.max(...ys) - Math.min(...ys);
+  const edge = (x: number) => {
+    const e = p.outline.filter((q) => Math.abs(q.x - x) < 3).map((q) => q.y);
+    return e.length ? Math.max(...e) - Math.min(...e) : 0;
+  };
+  const l = edge(minX), r = edge(maxX);
+  if (Math.max(l, r) < 0.75 * H || Math.abs(l - r) < 0.2 * H) return null;
+  return l > r ? "min" : "max";
+}
+

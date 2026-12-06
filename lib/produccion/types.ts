@@ -13,7 +13,20 @@ export type BBox = { minX: number; minY: number; maxX: number; maxY: number };
 
 import type { TemplateSpec } from "./templates";
 
-export type PieceKind = "frente" | "espalda" | "manga_izq" | "manga_der" | "pierna_izq" | "pierna_der" | "otra";
+export type PieceKind =
+  | "frente"
+  | "espalda"
+  | "manga_izq"
+  | "manga_der"
+  | "pierna_izq"
+  | "pierna_der"
+  /** Campera con cierre: el frente en dos mitades (izquierda/derecha de quien la usa). */
+  | "frente_izq"
+  | "frente_der"
+  | "otra";
+
+export const HALF_FRONT_KINDS = ["frente_izq", "frente_der"] as const;
+export const isHalfFront = (k: PieceKind) => k === "frente_izq" || k === "frente_der";
 
 /**
  * Short: cada pierna es una sola pieza (delantero y trasero juntos, el costado
@@ -33,6 +46,8 @@ export const PIECE_LABELS: Record<PieceKind, string> = {
   manga_der: "Manga derecha",
   pierna_izq: "Pierna izquierda",
   pierna_der: "Pierna derecha",
+  frente_izq: "Frente izquierdo",
+  frente_der: "Frente derecho",
   otra: "Otra",
 };
 
@@ -223,6 +238,16 @@ export type SizeIndicatorRule = {
   shortAlongWaistUnits?: number;
   /** Desde la línea de la cintura hacia abajo. */
   shortBelowWaistUnits?: number;
+  /**
+   * En todas las piezas (campera, buzo: para juntarlas después del corte).
+   * Cuerpo y mangas abajo de la axila, contra la costura; cintura, puños y el
+   * resto abajo contra un costado. Reemplaza la ubicación de pieceKind.
+   */
+  allPieces?: boolean;
+  /** Distancia de la axila hacia abajo (mm), en cuerpo y mangas. */
+  belowArmpitMm?: number;
+  /** Color del recuadro cuando no hay arte (vacío = contraste con el fondo). */
+  boxColor?: string | null;
 };
 
 /** Dónde está una pieza dentro del PDF de diseño (ver designDetect.ts). */
@@ -319,7 +344,14 @@ export type DesignConfig = {
   collars: CollarRule;
   /** Ningún elemento importante a menos de esto del contorno. */
   safeMarginMm: number;
+  /**
+   * Por pieza (clave = pieceKey): no usarla en este trabajo (no va al rollo)
+   * o imprimirla de un color liso en vez del arte (cintura, puños).
+   */
+  pieceOptions?: Record<string, PieceOption>;
 };
+
+export type PieceOption = { skip?: boolean; color?: string | null };
 
 export type ProductionSettings = {
   rollWidthMm: number; // 1550

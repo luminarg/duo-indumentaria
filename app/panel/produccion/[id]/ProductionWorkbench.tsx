@@ -37,7 +37,7 @@ import type { AnchoredElement, DesignConfig, PieceKind, PrintPiece, RollLayout, 
 import Link from "next/link";
 import { elementDefaults, type GarmentKind } from "@/lib/produccion/defaults";
 import { cn } from "@/lib/cn";
-import { isLeg } from "@/lib/produccion/types";
+import { isHalfFront, isLeg, pieceKey, pieceLabel } from "@/lib/produccion/types";
 import { copyLayoutParams } from "@/lib/produccion/copyParams";
 import { GROUP_LABEL, ctxKey, findDesign, itemGroup, orderContexts, type GroupKey } from "@/lib/produccion/contexts";
 import { deleteDesignTemplate, deleteProductionFont, listDesignTemplates, listProductionFonts, saveDesignTemplate, saveDesign, saveJob, saveJobLayout, saveLayout, signedProductionUrls } from "../actions";
@@ -362,9 +362,9 @@ export function ProductionWorkbench(props: {
       // Short: la pierna derecha a la izquierda de la pantalla y la izquierda a
       // la derecha (los delanteros enfrentados, como se ve armado).
       // Las piezas extra (capucha, puños…) van al final, una de cada una.
-      const ORDER = ["frente", "espalda", "pierna_der", "pierna_izq", "otra"];
+      const ORDER = ["frente", "frente_der", "frente_izq", "espalda", "pierna_der", "pierna_izq", "otra"];
       const prints = build.prints
-        .filter((p) => p.garment.orderItemId === g.orderItemId && !p.key.includes("#") && (p.piece.kind === "frente" || p.piece.kind === "espalda" || isLeg(p.piece.kind) || p.piece.kind === "otra"))
+        .filter((p) => p.garment.orderItemId === g.orderItemId && !p.key.includes("#") && (p.piece.kind === "frente" || p.piece.kind === "espalda" || isLeg(p.piece.kind) || isHalfFront(p.piece.kind) || p.piece.kind === "otra"))
         .sort((a, b) => ORDER.indexOf(a.piece.kind) - ORDER.indexOf(b.piece.kind));
       if (prints.length) out.push({ size, prints });
     }
@@ -837,6 +837,7 @@ export function ProductionWorkbench(props: {
 
       <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
         <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
+          pieceKinds={[...new Map(pieces.map((p) => [pieceKey(p), { key: pieceKey(p), label: pieceLabel(p) }])).values()]}
           template={{ canvas, custom: customTemplates, onUpload: onTemplateUpload, onDelete: onTemplateDelete }} />
 
         <div className="flex flex-col gap-4">
@@ -1143,6 +1144,7 @@ function DesignForm({
   template,
   hasLegs,
   garmentKind,
+  pieceKinds = [],
 }: {
   config: DesignConfig;
   update: (fn: (c: DesignConfig) => DesignConfig) => void;
@@ -1156,6 +1158,7 @@ function DesignForm({
   garmentCount: number;
   hasLegs: boolean;
   garmentKind: GarmentKind;
+  pieceKinds?: { key: string; label: string }[];
   template: { canvas: CanvasInfo; custom: CustomTemplate[]; onUpload: (f: File, name: string) => void; onDelete: (id: string) => void };
 }) {
   const fontSelect = (label: string, value: string | undefined, set: (font: string) => void) => (
@@ -1439,6 +1442,26 @@ function DesignForm({
               PDF del indicador, sin la letra del talle {config.sizeIndicator.artPath ? "(cargado)" : ""}
               <input type="file" accept="application/pdf" className="mt-1 block w-full text-sm" onChange={(e) => e.target.files?.[0] && onIndicatorFile(e.target.files[0])} />
             </label>
+            <label className="flex items-center gap-2 text-sm text-zinc-700">
+              <input
+                type="checkbox"
+                checked={!!config.sizeIndicator.allPieces}
+                onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, allPieces: e.target.checked } }))}
+              />
+              En todas las piezas (campera, buzo)
+            </label>
+            {config.sizeIndicator.allPieces && (
+              <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-50 p-2">
+                <p className="col-span-2 text-xs text-zinc-500">
+                  Cuerpo y mangas: abajo de la axila, contra la costura. Cintura, puños y el resto: abajo, contra un costado. El lado sale de «Lado».
+                </p>
+                <Num
+                  label="Abajo de la axila (mm)"
+                  value={config.sizeIndicator.belowArmpitMm ?? 25}
+                  onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, belowArmpitMm: n } }))}
+                />
+              </div>
+            )}
             {hasLegs && (
               <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-50 p-2">
                 <Select
@@ -1497,6 +1520,16 @@ function DesignForm({
                 <option value="inicio">Empieza en el punto</option>
                 <option value="fin">Termina en el punto</option>
               </Select>
+              <label className="flex flex-col gap-1 text-xs font-medium text-zinc-500">
+                Color de la letra
+                <input type="color" className="h-9 w-full rounded border border-zinc-300" value={config.sizeIndicator.textColor || "#ffffff"} onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, textColor: e.target.value } }))} />
+              </label>
+              {!config.sizeIndicator.artPath && (
+                <label className="flex flex-col gap-1 text-xs font-medium text-zinc-500">
+                  Color del recuadro (sin PDF)
+                  <input type="color" className="h-9 w-full rounded border border-zinc-300" value={config.sizeIndicator.boxColor || "#ffffff"} onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, boxColor: e.target.value } }))} />
+                </label>
+              )}
               <Num label="Alto de la letra (mm)" value={config.sizeIndicator.textHeightMm} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, textHeightMm: n } }))} />
               <Num label="Largo máx. de la letra (mm, 0 = libre)" value={config.sizeIndicator.textMaxWidthMm ?? 0} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, textMaxWidthMm: n } }))} />
               {fontSelect("Fuente de la letra", config.sizeIndicator.font, (font) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, font } })))}
@@ -1535,6 +1568,40 @@ function DesignForm({
           </div>
         )}
       </Card>
+      {pieceKinds.length > 0 && (
+        <Card className="flex flex-col gap-2">
+          <p className="text-sm font-medium text-zinc-900">Piezas de esta prenda</p>
+          <p className="text-xs text-zinc-500">Destildá las que no van en este trabajo (no entran al rollo). «Color liso» imprime la pieza de un color en vez del arte.</p>
+          {pieceKinds.map((pk) => {
+            const opt = config.pieceOptions?.[pk.key] ?? {};
+            const setOpt = (patch: { skip?: boolean; color?: string | null }) =>
+              update((c) => ({ ...c, pieceOptions: { ...(c.pieceOptions ?? {}), [pk.key]: { ...(c.pieceOptions?.[pk.key] ?? {}), ...patch } } }));
+            return (
+              <div key={pk.key} className="flex flex-wrap items-center gap-2 text-sm">
+                <label className="flex w-40 items-center gap-2">
+                  <input type="checkbox" checked={!opt.skip} onChange={(e) => setOpt({ skip: !e.target.checked })} />
+                  <span className={opt.skip ? "text-zinc-400 line-through" : "text-zinc-800"}>{pk.label}</span>
+                </label>
+                {!opt.skip && (
+                  <>
+                    <select
+                      className="rounded-md border border-zinc-300 px-2 py-1 text-xs"
+                      value={opt.color ? "color" : "arte"}
+                      onChange={(e) => setOpt({ color: e.target.value === "color" ? (opt.color || config.background.color || "#000000") : null })}
+                    >
+                      <option value="arte">Arte del diseño</option>
+                      <option value="color">Color liso</option>
+                    </select>
+                    {opt.color && (
+                      <input type="color" className="h-7 w-12 rounded border border-zinc-300" value={opt.color} onChange={(e) => setOpt({ color: e.target.value })} />
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </Card>
+      )}
     </div>
   );
 }

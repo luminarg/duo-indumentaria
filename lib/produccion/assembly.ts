@@ -1,5 +1,6 @@
+import { isHalfFront } from "./types";
 import { bbox, compose, scaleAbout, translate } from "./geometry";
-import { baselineY, gridUnit, shoulderTop } from "./rules";
+import { baselineY, gridUnit, halfFrontCenterSide, shoulderTop } from "./rules";
 import type { Affine, AssemblyRule, BackgroundRule, PatternPiece, PieceKind, Pt } from "./types";
 
 // Armado de la prenda sobre el lienzo del fondo (como el PowerClip de Corel).
@@ -57,7 +58,7 @@ function sleeveSideOnFront(kind: PieceKind): "min" | "max" {
 /** Escala del talle respecto del talle base, por el ancho del frente. */
 export function sizeScale(piecesOfSize: PatternPiece[], basePieces: PatternPiece[]): number {
   // Siempre la misma pieza de referencia en todos los talles.
-  const ORDER: PieceKind[] = ["frente", "espalda", "pierna_der", "pierna_izq", "manga_izq", "manga_der", "otra"];
+  const ORDER: PieceKind[] = ["frente", "frente_der", "frente_izq", "espalda", "pierna_der", "pierna_izq", "manga_izq", "manga_der", "otra"];
   const ref = (list: PatternPiece[]) => [...list].sort((p, q) => ORDER.indexOf(p.kind) - ORDER.indexOf(q.kind))[0];
   const a = ref(piecesOfSize);
   const b = ref(basePieces);
@@ -80,6 +81,16 @@ export function assemblyTransforms(pieces: PatternPiece[], modelRules: AssemblyR
     const b = bbox(piece.outline);
     const cx = (b.minX + b.maxX) / 2;
     out.set(piece.id, translate(-cx + rule.offsetX * scale, -baselineY(piece) + rule.offsetY * scale));
+  }
+
+  // Campera: las dos mitades del frente juntas en el cierre, como el frente
+  // entero (la derecha de quien la usa a la izquierda del dibujo).
+  for (const piece of pieces) {
+    if (!isHalfFront(piece.kind) || out.has(piece.id)) continue;
+    const b = bbox(piece.outline);
+    const side = halfFrontCenterSide(piece) ?? (piece.kind === "frente_izq" ? "min" : "max");
+    const edge = side === "min" ? b.minX : b.maxX;
+    out.set(piece.id, translate(-edge, -baselineY(piece)));
   }
 
   for (const piece of pieces) {

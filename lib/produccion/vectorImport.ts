@@ -1,4 +1,5 @@
 import { area, bbox } from "./geometry";
+import { halfFrontCenterSide } from "./rules";
 import type { BBox, PieceKind, Poly, Pt } from "./types";
 
 // Importación de moldería desde archivos vectoriales de Corel.
@@ -409,6 +410,24 @@ export function piecesFromPrimitives(prim: Primitives, minAreaMm2 = 2000): Impor
   }
   for (const g of groups) g.box = unionBox([...g.body, ...g.sleeves]);
 
+  // Un solo talle con muchas piezas (campera: frentes, espalda, mangas,
+  // cintura, puños…): si ningún grupo repite la forma de otro en otro tamaño
+  // (eso sería un talle distinto), es todo una prenda.
+  const complete = (g: Group) => (g.body.length === 2 && g.sleeves.length === 2) || (g.body.length === 2 && g.body.every(isLegShape));
+  if (groups.length > 1 && !groups.every(complete)) {
+    const all = groups.map((g) => [...g.body, ...g.sleeves]);
+    const graded = (a: ImportedPiece, b: ImportedPiece) => {
+      const ra = a.heightMm / a.widthMm, rb = b.heightMm / b.widthMm;
+      const k = a.widthMm / b.widthMm;
+      return Math.abs(ra - rb) < 0.06 * Math.max(ra, rb) && k > 0.75 && k < 1.33 && !similar(a, b, 0.012);
+    };
+    const multi = all.some((ga, i) => all.some((gb, j) => j > i && ga.some((a) => gb.some((b) => graded(a, b)))));
+    if (!multi) {
+      const one: Group = { body: groups.flatMap((g) => g.body), sleeves: groups.flatMap((g) => g.sleeves), box: unionBox(all.flat()) };
+      groups.splice(0, groups.length, one);
+    }
+  }
+
   // Etiqueta de cada grupo: el texto de talle debajo, centrado.
   const assigned = new Map<Group, string>();
   for (const g of groups) {
@@ -454,6 +473,9 @@ export function piecesFromPrimitives(prim: Primitives, minAreaMm2 = 2000): Impor
     const legs = g.body.filter(isLegShape).length;
     if (legs) {
       if (legs !== 2 || g.body.length !== 2 || g.sleeves.length) notes.push(`El talle ${label ?? "sin nombre"} tiene ${legs} piernas de short y ${g.body.length + g.sleeves.length - legs} piezas más (se esperaban 2 piernas).`);
+    } else if ([...g.body, ...g.sleeves].some((p) => p.kind === "frente_izq" || p.kind === "frente_der")) {
+      const extra = [...g.body, ...g.sleeves].filter((p) => p.kind === "otra").length;
+      notes.push(`Campera: frente en dos mitades (izquierdo y derecho)${extra ? ` y ${extra} piezas extra para nombrar (cintura, puños, bolsillos…)` : ""}.`);
     } else if (g.body.length !== 2 || g.sleeves.length !== 2) notes.push(`El talle ${label ?? "sin nombre"} tiene ${g.body.length} cuerpos y ${g.sleeves.length} mangas (se esperaban 2 y 2).`);
   }
   const missing = groups.filter((g) => !assigned.has(g)).length;
@@ -495,6 +517,20 @@ function isLegShape(p: ImportedPiece) {
   return p.heightMm <= p.widthMm && p.heightMm >= p.widthMm * 0.7 && p.heightMm > 250;
 }
 
+/** Ancho de la pieza a la altura y (cruces del contorno). */
+function widthAtY(p: ImportedPiece, y: number) {
+  const o = p.outline;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < o.length; i++) {
+    const a = o[i], b = o[(i + 1) % o.length];
+    if ((a.y - y) * (b.y - y) > 0 || a.y === b.y) continue;
+    const x = a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x);
+    lo = Math.min(lo, x);
+    hi = Math.max(hi, x);
+  }
+  return hi > lo ? hi - lo : 0;
+}
+
 export function guessKinds(list: ImportedPiece[]) {
   // En las piernas, la cintura es más alta del lado del trasero.
   for (const leg of list.filter(isLegShape)) {
@@ -502,9 +538,51 @@ export function guessKinds(list: ImportedPiece[]) {
     // Trasero (lo más alto) a la izquierda del dibujo → delantero a la derecha → pierna derecha.
     leg.kind = top.x < leg.widthMm / 2 ? "pierna_der" : "pierna_izq";
   }
-  const rest = list.filter((p) => !isLegShape(p));
-  const bodies = rest.filter((p) => p.heightMm > p.widthMm).sort((a, b) => b.areaMm2 - a.areaMm2);
-  const sleeves = rest.filter((p) => p.heightMm <= p.widthMm).sort((p, q) => p.box.minY - q.box.minY || p.box.minX - q.box.minX);
+  let rest = list.filter((p) => !isLegShape(p));
+  const maxH = Math.max(0, ...rest.map((p) => p.heightMm));
+  const maxArea = Math.max(0, ...rest.map((p) => p.areaMm2));
+  // Piezas extra de campera/buzo: rectángulos bajos (cintura, puños, cuello
+  // alto) y piezas chicas (bolsillos). Quedan como "otra" para nombrarlas.
+  const extra = rest.filter(
+    (p) =>
+      (p.areaMm2 < 0.15 * maxArea && p.heightMm > 0.8 * p.widthMm) ||
+      (p.areaMm2 / (p.widthMm * p.heightMm) > 0.9 && p.heightMm < 0.4 * maxH)
+  );
+  for (const p of extra) p.kind = "otra";
+  rest = rest.filter((p) => !extra.includes(p));
+  // Manga larga: alta pero angosta abajo (puño) y ancha arriba (sisa).
+  const tapered = (p: ImportedPiece) => {
+    if (p.heightMm <= p.widthMm) return false;
+    const y0 = Math.min(...p.outline.map((q) => q.y)); // el contorno está en coordenadas propias
+    return widthAtY(p, y0 + 0.25 * p.heightMm) > 1.3 * widthAtY(p, y0 + 0.92 * p.heightMm);
+  };
+  const longSleeves = rest.filter(tapered);
+  rest = rest.filter((p) => !longSleeves.includes(p));
+  let bodies = rest.filter((p) => p.heightMm > p.widthMm).sort((a, b) => b.areaMm2 - a.areaMm2);
+  const sleeves = [...longSleeves, ...rest.filter((p) => p.heightMm <= p.widthMm)].sort(
+    (p, q) => p.box.minY - q.box.minY || p.box.minX - q.box.minX
+  );
+  // Frente partido: dos piezas iguales, angostas, con el recto del cierre.
+  if (bodies.length >= 3) {
+    const widest = bodies[0];
+    const halves = bodies.filter(
+      (p) =>
+        p !== widest &&
+        p.widthMm < 0.7 * widest.widthMm &&
+        Math.abs(p.heightMm - widest.heightMm) < 0.1 * widest.heightMm &&
+        halfFrontCenterSide(p)
+    );
+    const [h1, h2] = halves;
+    if (h1 && h2 && Math.abs(h1.widthMm - h2.widthMm) < 0.03 * h1.widthMm && halfFrontCenterSide(h1) !== halfFrontCenterSide(h2)) {
+      // Visto de afuera, el frente izquierdo (de quien la usa) queda a la
+      // derecha: su cierre está a la izquierda del dibujo.
+      for (const h of [h1, h2]) h.kind = halfFrontCenterSide(h) === "min" ? "frente_izq" : "frente_der";
+      widest.kind = "espalda";
+      bodies = bodies.filter((p) => p !== widest && p !== h1 && p !== h2);
+      for (const r of bodies) r.kind = "otra";
+      bodies = [];
+    }
+  }
   const neckDepth = (p: ImportedPiece) => {
     const cx = p.widthMm / 2;
     const near = p.outline.filter((q) => Math.abs(q.x - cx) < p.widthMm * 0.08);

@@ -1,6 +1,6 @@
 import { assemblyTransforms, backgroundTransform, sizeScale } from "./assembly";
-import { area, areaOutside, bbox, compose, intersectionArea, offset, rectPoly, spanAtY, translate } from "./geometry";
-import { baselineY, gridUnit, gridUnitY, legGridPoint, normalizeSize, placeElement, safeZoneOverflow, shoulderTop, sizeGroupOf, xFromWearerSide, yFromShoulderTop } from "./rules";
+import { area, areaOutside, bbox, compose, intersectionArea, offset, rectPoly, spanAtY, translate, union } from "./geometry";
+import { baselineY, drawingSideFor, gridUnit, gridUnitY, halfFrontCenterSide, legGridPoint, normalizeSize, placeElement, safeZoneOverflow, shoulderTop, sizeGroupOf, xFromWearerSide, yFromShoulderTop } from "./rules";
 import type {
   Affine,
   AssemblyRule,
@@ -12,10 +12,11 @@ import type {
   PrintPiece,
   PieceKind,
   Poly,
+  Pt,
   TextStyle,
   Warning,
 } from "./types";
-import { isLeg, legFrontSide, pieceKey } from "./types";
+import { isHalfFront, isLeg, legFrontSide, pieceKey, pieceLabel } from "./types";
 import { bodyWarpCells, composeCells, type WarpCell } from "./bodyWarp";
 
 /** Ancho en mm de un texto con alto de mayúsculas `capHeightMm`. */
@@ -78,6 +79,93 @@ export function cornerPlacement(outline: PatternPiece["outline"], w: number, h: 
     if (areaOutside(rectPoly(center.x, center.y, w, h), inner) < 0.5) return center;
   }
   return null;
+}
+
+/**
+ * Axila de una pieza de cuerpo (frente, espalda o mitad de campera) del lado
+ * pedido del dibujo: donde termina hacia arriba la costura del costado (casi
+ * vertical) y empieza la sisa.
+ */
+export function sideSeamTop(outline: Poly, side: "min" | "max"): Pt | null {
+  const n = outline.length;
+  if (n < 4) return null;
+  const b = bbox(outline);
+  const sg = side === "max" ? 1 : -1;
+  let s0 = -1;
+  for (let i = 0; i < n; i++) {
+    const q = outline[i];
+    if (q.y < b.minY + 0.6 * (b.maxY - b.minY)) continue;
+    if (s0 < 0 || sg * q.x > sg * outline[s0].x) s0 = i;
+  }
+  if (s0 < 0) return null;
+  const at = (k: number) => outline[((k % n) + n) % n];
+  // Hacia arriba por el costado.
+  const dir = at(s0 + 1).y < at(s0 - 1).y ? 1 : -1;
+  let k = s0, travelled = 0;
+  for (let step = 1; step < n; step++) {
+    const p = at(s0 + dir * (step - 1)), q = at(s0 + dir * step);
+    const dx = q.x - p.x, dy = q.y - p.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 0.01) continue;
+    // Se acepta si sube y es casi vertical; si dobla hacia adentro, empezó la sisa.
+    if (dy < 0 && Math.abs(dx) <= 0.6 * -dy) { k = s0 + dir * step; travelled += len; continue; }
+    if (travelled > 30) break;
+    if (dy >= 0) break;
+    k = s0 + dir * step; // el ruedo puede tener una esquina: seguir un poco
+    travelled += len;
+  }
+  return travelled > 30 ? at(k) : null;
+}
+
+/**
+ * Indicador de talle "en todas las piezas" (campera, buzo): dónde va el centro.
+ * - Cuerpo: abajo de la axila, contra la costura del costado.
+ * - Manga: abajo de la esquina de la sisa (la costura de abajo del brazo).
+ * - El resto (cintura, puños, capucha…): abajo, contra un costado.
+ */
+export function indicatorEverywhere(piece: PatternPiece, side: "min" | "max", w: number, h: number, belowMm: number, margin: number) {
+  const inner = offset(piece.outline, -margin);
+  if (!inner) return null;
+  const b = bbox(piece.outline);
+  const H = b.maxY - b.minY;
+  const fits = (c: Pt) => areaOutside(rectPoly(c.x, c.y, w, h), inner) < 0.5;
+  // Contra el borde del lado pedido, a la altura y.
+  const hug = (y: number): Pt | null => {
+    let left = -Infinity, right = Infinity;
+    for (const yy of [y - h / 2, y, y + h / 2]) {
+      const sp = spanAtY(inner, yy);
+      if (!sp) return null;
+      left = Math.max(left, sp[0]);
+      right = Math.min(right, sp[1]);
+    }
+    if (right - left < w) return null;
+    return { x: side === "max" ? right - w / 2 - 0.05 : left + w / 2 + 0.05, y };
+  };
+  const search = (y0: number, dir: 1 | -1) => {
+    for (let k = 0; k < 120; k++) {
+      const c = hug(y0 + dir * k);
+      if (c && fits(c)) return c;
+    }
+    return null;
+  };
+  const kind = piece.kind;
+  if (kind === "frente" || kind === "espalda" || isHalfFront(kind)) {
+    const a = sideSeamTop(piece.outline, side);
+    if (a) return search(a.y + belowMm + h / 2, 1);
+  }
+  if (kind === "manga_izq" || kind === "manga_der") {
+    // La copa (más ancha) arriba o abajo según cómo esté dibujada.
+    const span = (y: number) => {
+      const sp = spanAtY(piece.outline, y);
+      return sp ? sp[1] - sp[0] : 0;
+    };
+    const capTop = span(b.minY + 0.15 * H) >= span(b.maxY - 0.15 * H);
+    // Esquina de la sisa: el punto más afuera del lado pedido, del lado de la copa.
+    const pts = piece.outline.filter((q) => (capTop ? q.y < b.minY + 0.5 * H : q.y > b.maxY - 0.5 * H));
+    const corner = pts.reduce((t, q) => ((side === "max" ? q.x > t.x : q.x < t.x) ? q : t), pts[0]);
+    if (corner) return search(corner.y + (capTop ? 1 : -1) * (belowMm + h / 2), capTop ? 1 : -1);
+  }
+  return cornerPlacement(piece.outline, w, h, margin, side === "max" ? "derecha" : "izquierda");
 }
 
 /**
@@ -227,6 +315,31 @@ export type BuildInput = {
 
 export type BuildResult = { prints: PrintPiece[]; warnings: Warning[]; missingSizes: string[] };
 
+/**
+ * Campera con el frente en dos mitades: el frente entero armado (las mitades
+ * juntas en el cierre, la derecha de quien la usa a la izquierda del dibujo,
+ * ruedos alineados) y dónde quedó cada mitad (dx, dy: de la mitad al entero).
+ */
+export function halfFrontLayout(sizePieces: PatternPiece[]) {
+  const izq = sizePieces.find((p) => p.kind === "frente_izq");
+  const der = sizePieces.find((p) => p.kind === "frente_der");
+  if (!izq || !der) return null;
+  const OVER = 0.25; // se pisan un poco para que la unión sea una sola pieza
+  const place = (p: PatternPiece, fallback: "min" | "max") => {
+    const b = bbox(p.outline);
+    const side = halfFrontCenterSide(p) ?? fallback;
+    // Cierre del lado "max" → va a la izquierda del dibujo (termina en x = 0).
+    const dx = side === "max" ? -b.maxX + OVER : -b.minX - OVER;
+    const dy = -baselineY(p);
+    return { piece: p, dx, dy, minX: b.minX + dx, maxX: b.maxX + dx };
+  };
+  const parts = [place(der, "max"), place(izq, "min")];
+  const outline = union(parts.map((h) => h.piece.outline.map((q) => ({ x: q.x + h.dx, y: q.y + h.dy }))));
+  if (!outline) return null;
+  const whole: PatternPiece = { id: `${izq.id}+${der.id}`, modelId: izq.modelId, sizeLabel: izq.sizeLabel, kind: "frente", outline };
+  return { whole, parts };
+}
+
 /** Arma todas las piezas a imprimir de un pedido (una variante: jugador o arquero). */
 export function buildPrintPieces({ pieces, assembly, design, garments, measure }: BuildInput): BuildResult {
   const bySize = new Map<string, PatternPiece[]>();
@@ -257,7 +370,44 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       cache.set(g.sizeLabel, c);
     }
 
-    for (const piece of sizePieces) {
+    // Indicador de talle (arte + letra) con centro y giro dados.
+    const drawIndicator = (
+      piece: PatternPiece,
+      center: Pt,
+      angle: number,
+      out: { elements: PlacedElement[]; texts: PlacedText[]; boxes: PrintPiece["boxes"]; pieceWarnings: Warning[] }
+    ) => {
+      const ind = design.sizeIndicator;
+      const { elements, texts, boxes, pieceWarnings } = out;
+      const w = ind.widthMm;
+      const h = w * (ind.artAspect || 1);
+      // Todo lo del indicador gira junto alrededor de su centro.
+      const rot = (p: { x: number; y: number }) => {
+        if (!angle) return p;
+        const r = (angle * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
+        const dx = p.x - center.x, dy = p.y - center.y;
+        return { x: center.x + cos * dx - sin * dy, y: center.y + sin * dx + cos * dy };
+      };
+      if (ind.artPath) elements.push({ elementId: "indicador-talle", label: "Indicador de talle", center, widthMm: w, heightMm: h, filePath: ind.artPath, rotation: angle || undefined });
+      else boxes.push({ center, widthMm: w, heightMm: h, strokeMm: 0.6, color: ind.boxColor || contrastOn(design.background.color) });
+      const textCenter = rot({ x: center.x - w / 2 + ind.textX * w, y: center.y - h / 2 + ind.textY * h });
+      const style: TextStyle = { font: ind.font || DEFAULT_FONT, fill: ind.textColor || "#FFFFFF" };
+      // Si el talle es largo (2XL, 10) y hay un largo máximo, se achica la letra.
+      let th = ind.textHeightMm;
+      let tw = measure(piece.sizeLabel, style.font, th);
+      if (ind.textMaxWidthMm && ind.textMaxWidthMm > 0 && tw > ind.textMaxWidthMm) {
+        th *= ind.textMaxWidthMm / tw;
+        tw = ind.textMaxWidthMm;
+      }
+      texts.push({ kind: "talle", text: piece.sizeLabel, center: textCenter, heightMm: th, widthMm: tw, style, rotation: (ind.textRotation ?? 0) + angle, align: ind.textAlign ?? "centro" });
+      if (safeZoneOverflow(piece, center, w, h, design.safeMarginMm) > 1) {
+        pieceWarnings.push({ pieceId: piece.id, message: `El indicador de talle queda a menos de ${design.safeMarginMm} mm del borde en talle ${piece.sizeLabel}` });
+      }
+    };
+
+    // Elementos, número, nombre e indicadores de una pieza (o del frente
+    // entero armado con las dos mitades de una campera).
+    const content = (piece: PatternPiece) => {
       const group = sizeGroupOf(piece.sizeLabel);
       const pieceWarnings: Warning[] = [];
       const elements: PlacedElement[] = [];
@@ -339,10 +489,8 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       // Indicador de talle tipo escudo (opcional): arte + letra del talle.
       const ind = design.sizeIndicator;
       const indOnLeg = !!ind?.enabled && !!ind.shortKind && ind.shortKind === piece.kind;
-      if (ind?.enabled && (ind.pieceKind === piece.kind || indOnLeg)) {
+      if (ind?.enabled && ((!ind.allPieces && ind.pieceKind === piece.kind) || indOnLeg)) {
         const u = gridUnit(piece);
-        const w = ind.widthMm;
-        const h = w * (ind.artAspect || 1);
         let center = { x: xFromWearerSide(piece, ind.side, ind.fromSideUnits), y: baselineY(piece) - ind.fromBaseUnits * u };
         let angle = 0;
         if (indOnLeg) {
@@ -355,28 +503,58 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
           const along = (ind.shortAlongWaistUnits ?? 1) * u, below = (ind.shortBelowWaistUnits ?? 0.4) * gridUnitY(piece);
           center = { x: c0.top.x + c0.dir.x * along + c0.down.x * below, y: c0.top.y + c0.dir.y * along + c0.down.y * below };
         }
-        // Todo lo del indicador gira junto alrededor de su centro.
-        const rot = (p: { x: number; y: number }) => {
-          if (!angle) return p;
-          const r = (angle * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
-          const dx = p.x - center.x, dy = p.y - center.y;
-          return { x: center.x + cos * dx - sin * dy, y: center.y + sin * dx + cos * dy };
+        drawIndicator(piece, center, angle, { elements, texts, boxes, pieceWarnings });
+      }
+
+      return { elements, texts, boxes, pieceWarnings };
+    };
+
+    // Campera: el frente en dos mitades. Escudo, número, etc. se ubican en el
+    // frente entero (las mitades juntas en el cierre) y cada cosa va a la
+    // mitad donde cae (si cruza el cierre, a las dos).
+    const halves = halfFrontLayout(sizePieces);
+    const halfContent = new Map<string, ReturnType<typeof content>>();
+    if (halves) {
+      const whole = content(halves.whole);
+      for (const h of halves.parts) {
+        const inHalf = (center: { x: number }, w: number, hgt: number, rot?: number) => {
+          const half = rot && Math.abs(((rot % 180) + 180) % 180 - 90) < 1 ? hgt / 2 : w / 2;
+          return center.x + half > h.minX && center.x - half < h.maxX;
         };
-        if (ind.artPath) elements.push({ elementId: "indicador-talle", label: "Indicador de talle", center, widthMm: w, heightMm: h, filePath: ind.artPath, rotation: angle || undefined });
-        else boxes.push({ center, widthMm: w, heightMm: h, strokeMm: 0.6, color: contrastOn(design.background.color) });
-        const textCenter = rot({ x: center.x - w / 2 + ind.textX * w, y: center.y - h / 2 + ind.textY * h });
-        const style: TextStyle = { font: ind.font || DEFAULT_FONT, fill: ind.textColor || "#FFFFFF" };
-        // Si el talle es largo (2XL, 10) y hay un largo máximo, se achica la letra.
-        let th = ind.textHeightMm;
-        let tw = measure(piece.sizeLabel, style.font, th);
-        if (ind.textMaxWidthMm && ind.textMaxWidthMm > 0 && tw > ind.textMaxWidthMm) {
-          th *= ind.textMaxWidthMm / tw;
-          tw = ind.textMaxWidthMm;
+        const mv = <T extends { center: { x: number; y: number } }>(o: T): T => ({ ...o, center: { x: o.center.x - h.dx, y: o.center.y - h.dy } });
+        const pw: Warning[] = whole.pieceWarnings.map((w) => ({ ...w, pieceId: h.piece.id }));
+        const els = whole.elements.filter((e) => inHalf(e.center, e.widthMm, e.heightMm, e.rotation)).map(mv);
+        const txs = whole.texts.filter((t) => inHalf(t.center, t.widthMm, t.heightMm, t.rotation)).map(mv);
+        const bxs = whole.boxes.filter((x) => inHalf(x.center, x.widthMm, x.heightMm)).map(mv);
+        halfContent.set(h.piece.id, { elements: els, texts: txs, boxes: bxs, pieceWarnings: pw });
+      }
+      const across = [...whole.elements.map((e) => ({ n: e.label, c: e.center, w: e.widthMm })), ...whole.texts.map((t) => ({ n: t.kind, c: t.center, w: t.widthMm }))].filter(
+        (o) => Math.abs(o.c.x) < o.w / 2
+      );
+      for (const o of across) warnings.push({ pieceId: halves.parts[0].piece.id, message: `${o.n} cruza el cierre de la campera en talle ${g.sizeLabel}: se imprime partido en las dos mitades.` });
+    }
+
+    for (const piece of sizePieces) {
+      // Pieza que no se usa en este trabajo (cintura, puños…).
+      const opt = design.pieceOptions?.[pieceKey(piece)];
+      if (opt?.skip) continue;
+      const group = sizeGroupOf(piece.sizeLabel);
+      const { elements, texts, boxes, pieceWarnings } =
+        halfContent.get(piece.id) ?? (isHalfFront(piece.kind) ? { elements: [], texts: [], boxes: [], pieceWarnings: [] } : content(piece));
+
+      // Indicador de talle en todas las piezas (campera, buzo).
+      const indAll = design.sizeIndicator;
+      if (indAll?.enabled && indAll.allPieces && !isLeg(piece.kind)) {
+        const w = indAll.widthMm, h = w * (indAll.artAspect || 1);
+        let side: "min" | "max";
+        if (isHalfFront(piece.kind)) side = halfFrontCenterSide(piece) === "min" ? "max" : "min"; // el costado, no el cierre
+        else {
+          const ds = drawingSideFor(piece.kind === "otra" ? "frente" : piece.kind, indAll.side === "centro" ? "izquierda" : indAll.side);
+          side = ds === "min" ? "min" : "max";
         }
-        texts.push({ kind: "talle", text: piece.sizeLabel, center: textCenter, heightMm: th, widthMm: tw, style, rotation: (ind.textRotation ?? 0) + angle, align: ind.textAlign ?? "centro" });
-        if (safeZoneOverflow(piece, center, w, h, design.safeMarginMm) > 1) {
-          pieceWarnings.push({ pieceId: piece.id, message: `El indicador de talle queda a menos de ${design.safeMarginMm} mm del borde en talle ${piece.sizeLabel}` });
-        }
+        const center = indicatorEverywhere(piece, side, w, h, indAll.belowArmpitMm ?? 25, Math.max(3, design.safeMarginMm));
+        if (center) drawIndicator(piece, center, 0, { elements, texts, boxes, pieceWarnings });
+        else pieceWarnings.push({ pieceId: piece.id, message: `No entra el indicador de talle en ${pieceLabel(piece).toLowerCase()} talle ${piece.sizeLabel}` });
       }
 
       const t = c.t.get(piece.id);
@@ -403,6 +581,9 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       // Pieza extra (capucha, puño…) con el diseño en un solo lienzo: no tiene
       // lugar en el armado, va del color de fondo.
       if (piece.kind === "otra" && design.background.mode !== "piezas") bgClip = [];
+      // Color liso elegido para esta pieza.
+      const solidColor = opt?.color || null;
+      if (solidColor) bgClip = [];
       const first = prints.length;
       prints.push({
         key: `${g.orderItemId}:${piece.id}`,
@@ -411,9 +592,9 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         sizeGroup: group,
         backgroundTransform: bgT,
         backgroundClip: bgClip,
-        ...(cellsT && !solidSleeve ? { backgroundCells: cellsT } : {}),
-        bgFile: solidSleeve ? null : (design.background.filePath ?? null),
-        bgColor: solidSleeve ? design.background.sleeveColor! : (design.background.color ?? null),
+        ...(cellsT && !solidSleeve && !solidColor ? { backgroundCells: cellsT } : {}),
+        bgFile: solidSleeve || solidColor ? null : (design.background.filePath ?? null),
+        bgColor: solidColor ?? (solidSleeve ? design.background.sleeveColor! : (design.background.color ?? null)),
         elements,
         texts,
         boxes,

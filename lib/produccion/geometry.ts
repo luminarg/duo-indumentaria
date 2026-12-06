@@ -259,3 +259,29 @@ export function polygonsOverlap(p: Poly, q: Poly, pb: BBox = bbox(p), qb: BBox =
   if (Math.abs(pb.minX - qb.minX) < 1 && Math.abs(pb.maxX - qb.maxX) < 1 && Math.abs(pb.minY - qb.minY) < 1 && Math.abs(pb.maxY - qb.maxY) < 1) return intersectionArea(p, q) > 0.01;
   return false;
 }
+
+/** Unión de polígonos (el contorno exterior más grande). */
+export function union(polys: Poly[]): Poly | null {
+  const c = new ClipperLib.Clipper();
+  // Todos con la misma orientación (si no, con "no cero" se restan).
+  c.AddPaths(polys.map((p) => toClipper(signedArea(p) < 0 ? [...p].reverse() : p)), ClipperLib.PolyType.ptSubject, true);
+  const out: { X: number; Y: number }[][] = [];
+  c.Execute(ClipperLib.ClipType.ctUnion, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  if (!out.length) return null;
+  let best = out[0];
+  for (const p of out) if (Math.abs(ClipperLib.Clipper.Area(p)) > Math.abs(ClipperLib.Clipper.Area(best))) best = p;
+  return fromClipper(best);
+}
+
+/** Intersección de dos polígonos (el pedazo más grande). */
+export function intersect(p: Poly, q: Poly): Poly | null {
+  const c = new ClipperLib.Clipper();
+  c.AddPaths([toClipper(p)], ClipperLib.PolyType.ptSubject, true);
+  c.AddPaths([toClipper(q)], ClipperLib.PolyType.ptClip, true);
+  const out: { X: number; Y: number }[][] = [];
+  c.Execute(ClipperLib.ClipType.ctIntersection, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero);
+  if (!out.length) return null;
+  let best = out[0];
+  for (const r of out) if (Math.abs(ClipperLib.Clipper.Area(r)) > Math.abs(ClipperLib.Clipper.Area(best))) best = r;
+  return fromClipper(best);
+}

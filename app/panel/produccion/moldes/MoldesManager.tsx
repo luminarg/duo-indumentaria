@@ -22,6 +22,8 @@ const KINDS: { value: PieceKind; label: string }[] = [
   { value: "manga_izq", label: "Manga izquierda" },
   { value: "manga_der", label: "Manga derecha" },
   { value: "pierna_izq", label: "Short: pierna izquierda" },
+  { value: "frente_izq", label: "Campera: frente izquierdo" },
+  { value: "frente_der", label: "Campera: frente derecho" },
   { value: "pierna_der", label: "Short: pierna derecha" },
   { value: "otra", label: "Otra pieza (con nombre) / no usar" },
 ];
@@ -34,7 +36,7 @@ type SavedExtra = { size: string; name: string; widthMm: number; heightMm: numbe
 
 // Al mostrar: el short con la pierna derecha a la izquierda y la izquierda a
 // la derecha (delanteros enfrentados, como se ve armado).
-const KIND_ORDER = ["frente", "espalda", "manga_izq", "manga_der", "pierna_der", "pierna_izq", "otra"];
+const KIND_ORDER = ["frente", "frente_izq", "frente_der", "espalda", "manga_izq", "manga_der", "pierna_der", "pierna_izq", "otra"];
 
 const pathD = (poly: Poly) => `M${poly.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" L")} Z`;
 

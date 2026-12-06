@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { assemblyTransforms, DEFAULT_ASSEMBLY, shoulderTip, sizeScale } from "./assembly";
-import { approxMeasurer, buildPrintPieces, contrastOn } from "./build";
+import { approxMeasurer, buildPrintPieces, contrastOn, sideSeamTop } from "./build";
 import { defaultDesignConfig, elementDefaults } from "./defaults";
 import { exportRollPdf, splitSegments } from "./exportPdf";
-import { apply, area, areaOutside, bbox, compose, minDistance, offset, rectPoly, spanAtY } from "./geometry";
+import { apply, area, areaOutside, bbox, compose, minDistance, offset, pointInPolygon, rectPoly, spanAtY } from "./geometry";
 import { DEFAULT_SETTINGS, nest } from "./nesting";
 import { gridUnit, placeElement, shoulderTop, sizeGroupOf } from "./rules";
 import { sampleMolds } from "./sampleMolds";
-import type { GarmentRequest, PatternPiece } from "./types";
+import type { GarmentRequest, PatternPiece, PieceKind } from "./types";
 
 const molds = sampleMolds();
 const piece = (size: string, kind: PatternPiece["kind"]) => molds.find((p) => p.sizeLabel === size && p.kind === kind)!;
@@ -1091,5 +1091,96 @@ describe("piezas extra con nombre (campera, buzo)", async () => {
     const { prints } = buildPrintPieces({ pieces: all, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
     expect(prints.find((p) => p.piece.name === "Capucha")!.backgroundClip!.length).toBeGreaterThan(2);
     expect(prints.find((p) => p.piece.name === "Puño")!.backgroundClip).toEqual([]);
+  });
+});
+
+describe("campera: frente en dos mitades, indicador en todas las piezas, piezas por trabajo", async () => {
+  const { intersect } = await import("./geometry");
+  const { halfFrontCenterSide } = await import("./rules");
+  const { guessKinds } = await import("./vectorImport");
+  // Campera de prueba: el frente de la remera partido al medio (cierre), con
+  // la mitad derecha del dibujo como frente izquierdo de quien la usa.
+  const campera = (size: string): PatternPiece[] => {
+    const fr = piece(size, "frente");
+    const b = bbox(fr.outline), cx = (b.minX + b.maxX) / 2;
+    const left = intersect(fr.outline, rectPoly((b.minX + cx) / 2 - 1, (b.minY + b.maxY) / 2, cx - b.minX + 2, b.maxY - b.minY + 4))!;
+    const right = intersect(fr.outline, rectPoly((cx + b.maxX) / 2 + 1, (b.minY + b.maxY) / 2, b.maxX - cx + 2, b.maxY - b.minY + 4))!;
+    const others = molds.filter((m) => m.sizeLabel === size && m.kind !== "frente");
+    return [
+      ...others,
+      { id: `fd-${size}`, modelId: "m", sizeLabel: size, kind: "frente_der", outline: left.map((q) => ({ x: q.x - b.minX, y: q.y })) },
+      { id: `fi-${size}`, modelId: "m", sizeLabel: size, kind: "frente_izq", outline: right.map((q) => ({ x: q.x - cx, y: q.y })) },
+      { id: `cin-${size}`, modelId: "m", sizeLabel: size, kind: "otra", name: "Cintura", outline: rectPoly(500, 70, 1000, 140) },
+      { id: `pu-${size}`, modelId: "m", sizeLabel: size, kind: "otra", name: "Puño", copies: 2, outline: rectPoly(120, 60, 240, 120) },
+    ];
+  };
+  const g = [{ orderItemId: "a", sizeLabel: "L", variant: "jugador", number: "7", name: "GOMEZ" } as GarmentRequest];
+
+  it("reconoce de qué lado está el cierre", () => {
+    const ps = campera("L");
+    expect(halfFrontCenterSide(ps.find((p) => p.kind === "frente_der")!)).toBe("max");
+    expect(halfFrontCenterSide(ps.find((p) => p.kind === "frente_izq")!)).toBe("min");
+  });
+
+  it("al importar: dos mitades iguales con el recto del cierre son frente izquierdo y derecho", () => {
+    const ps = campera("L").filter((p) => p.kind !== "manga_izq" && p.kind !== "manga_der");
+    const imp = ps.map((p) => {
+      const bb = bbox(p.outline);
+      return { kind: "otra" as PieceKind, sizeLabel: "L", outline: p.outline, widthMm: bb.maxX - bb.minX, heightMm: bb.maxY - bb.minY, areaMm2: area(p.outline), box: bb };
+    });
+    guessKinds(imp as never);
+    const kinds = imp.map((p) => p.kind).sort();
+    expect(kinds).toContain("frente_izq");
+    expect(kinds).toContain("frente_der");
+    expect(kinds).toContain("espalda");
+  });
+
+  it("el escudo de la izquierda va a la mitad izquierda; lo que cruza el cierre va a las dos", () => {
+    const d = structuredClone(design);
+    d.elements = [{ ...d.elements[0], id: "esc", label: "Escudo", pieceKind: "frente", side: "izquierda", fromSideUnits: 3 }];
+    d.number = { ...d.number, enabled: true, pieceKinds: ["frente", "espalda"], frontSide: "centro" };
+    const { prints, warnings } = buildPrintPieces({ pieces: campera("L"), assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
+    const izq = prints.find((p) => p.piece.kind === "frente_izq")!;
+    const der = prints.find((p) => p.piece.kind === "frente_der")!;
+    expect(izq.elements.map((e) => e.label)).toEqual(["Escudo"]);
+    expect(der.elements.length).toBe(0);
+    // El escudo queda adentro de su mitad.
+    const e = izq.elements[0];
+    expect(pointInPolygon(e.center, izq.piece.outline)).toBe(true);
+    // El número centrado cruza el cierre: va partido en las dos y avisa.
+    expect(izq.texts.some((t) => t.kind === "numero")).toBe(true);
+    expect(der.texts.some((t) => t.kind === "numero")).toBe(true);
+    expect(warnings.some((w) => /cierre/.test(w.message))).toBe(true);
+  });
+
+  it("indicador en todas las piezas: abajo de la axila en el cuerpo, en las mangas y abajo en cintura y puños", () => {
+    const d = structuredClone(design);
+    d.sizeIndicator = { ...d.sizeIndicator, enabled: true, allPieces: true, widthMm: 20, artAspect: 1.2, artPath: null, belowArmpitMm: 25 };
+    const { prints } = buildPrintPieces({ pieces: campera("L"), assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
+    for (const p of prints) {
+      expect(p.boxes.length, `${p.piece.kind} ${p.piece.name ?? ""}`).toBe(1);
+      const bx = p.boxes[0];
+      expect(areaOutside(rectPoly(bx.center.x, bx.center.y, bx.widthMm, bx.heightMm), p.piece.outline)).toBeLessThan(0.5);
+    }
+    // En la mitad del frente: contra el costado (no el cierre) y abajo de la axila.
+    const izq = prints.find((p) => p.piece.kind === "frente_izq")!;
+    const b = bbox(izq.piece.outline);
+    expect(izq.boxes[0].center.x).toBeGreaterThan((b.minX + b.maxX) / 2);
+    const axila = sideSeamTop(izq.piece.outline, "max")!;
+    expect(izq.boxes[0].center.y).toBeGreaterThan(axila.y + 25);
+    // Cintura: abajo.
+    const cin = prints.find((p) => p.piece.name === "Cintura")!;
+    expect(cin.boxes[0].center.y).toBeGreaterThan(70);
+  });
+
+  it("piezas que no se usan en este trabajo y color liso", () => {
+    const d = structuredClone(design);
+    d.pieceOptions = { "otra:puño": { skip: true }, "otra:cintura": { color: "#112233" } };
+    const { prints } = buildPrintPieces({ pieces: campera("L"), assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
+    expect(prints.some((p) => p.piece.name === "Puño")).toBe(false);
+    const cin = prints.find((p) => p.piece.name === "Cintura")!;
+    expect(cin.bgColor).toBe("#112233");
+    expect(cin.bgFile).toBeNull();
+    expect(cin.backgroundClip).toEqual([]);
   });
 });

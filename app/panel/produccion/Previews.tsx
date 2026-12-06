@@ -15,6 +15,8 @@ const KIND_LABEL: Record<string, string> = {
   manga_izq: "Manga izq.",
   manga_der: "Manga der.",
   pierna_izq: "Pierna izq.",
+  frente_izq: "Frente izq.",
+  frente_der: "Frente der.",
   pierna_der: "Pierna der.",
   otra: "Pieza",
 };
