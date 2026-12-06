@@ -9,6 +9,7 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { importSvg, type ImportedPiece } from "@/lib/produccion/vectorImport";
 import { importPdf } from "@/lib/produccion/pdfImport";
 import { normalizeSize } from "@/lib/produccion/rules";
+import { simplify } from "@/lib/produccion/geometry";
 import type { PieceKind, Poly } from "@/lib/produccion/types";
 import { createPatternModel, deletePatternModel, savePatternPieces } from "../actions";
 import { uploadToProduction } from "../upload";
@@ -252,19 +253,22 @@ function ModelDetail({ model, sizes, suggestions, saved }: { model: Model; sizes
         }
         const ext = file?.name.toLowerCase().endsWith(".pdf") ? "pdf" : "svg";
         const sourcePath = file ? await uploadToProduction(`moldes/${model.id}`, file, ext) : null;
-        await savePatternPieces(
-          model.id,
-          use.map((p) => ({
-            sizeLabel: p.sizeLabel!,
-            kind: p.kind,
-            name: p.name,
-            copies: p.kind === "otra" ? Math.max(1, Math.min(10, Math.round(p.copies ?? 1))) : 1,
-            outline: p.outline.map((q) => [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100] as [number, number]),
-            widthMm: p.widthMm,
-            heightMm: p.heightMm,
-            sourceFilePath: sourcePath,
-          }))
-        );
+        // Contornos simplificados a 0,1 mm: las líneas punteadas o muy curvas
+        // traen miles de puntos y el envío se pasa del límite del servidor.
+        const payload = use.map((p) => ({
+          sizeLabel: p.sizeLabel!,
+          kind: p.kind,
+          name: p.name,
+          copies: p.kind === "otra" ? Math.max(1, Math.min(10, Math.round(p.copies ?? 1))) : 1,
+          outline: simplify(p.outline, 0.1).map((q) => [Math.round(q.x * 100) / 100, Math.round(q.y * 100) / 100] as [number, number]),
+          widthMm: p.widthMm,
+          heightMm: p.heightMm,
+          sourceFilePath: sourcePath,
+        }));
+        const kb = JSON.stringify(payload).length / 1024;
+        if (kb > 3500) throw new Error(`La moldería es demasiado pesada para guardarla de una vez (${Math.round(kb)} KB). Importá menos talles por archivo.`);
+        const res = await savePatternPieces(model.id, payload);
+        if (!res.ok) throw new Error(res.error);
         setStatus(`Guardados ${bySize.size} talles (${use.length} piezas).`);
         setRows([]);
         setFile(null);

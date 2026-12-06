@@ -998,42 +998,63 @@ describe("ancho usado del rollo", async () => {
   });
 });
 
-describe("escote en talles con moldería escalada de verdad", async () => {
-  const { designToPiece, neckBleedTransform } = await import("./build");
+describe("escote y hombro en talles con moldería graduada", async () => {
+  const { designToPiece, designToPieceCells } = await import("./build");
   const { pointInPolygon } = await import("./geometry");
-  it("el arte llega a la línea del cuello aunque el escote crezca menos que el cuerpo", () => {
+  const { bodyFeatures } = await import("./bodyWarp");
+  // Talle grande: el escote crece 3 %, el cuerpo 18 % (como en una moldería graduada).
+  const graded = (base: PatternPiece, kn: number, kb: number, ky: number): PatternPiece => {
+    const bb0 = bbox(base.outline), cx0 = (bb0.minX + bb0.maxX) / 2, top0 = shoulderTop(base);
+    const d0 = Math.abs(top0.x - cx0);
+    return {
+      ...base,
+      sizeLabel: "XL",
+      shoulderPoint: undefined,
+      outline: base.outline.map((p) => {
+        const dx = p.x - cx0, a = Math.abs(dx);
+        const nx = a <= d0 ? a * kn : d0 * kn + (a - d0) * kb;
+        return { x: cx0 + Math.sign(dx) * nx, y: top0.y + (p.y - top0.y) * ky };
+      }),
+    };
+  };
+  it("el arte llega al cuello y a la punta del hombro (por zonas, sin cortes)", () => {
     for (const kind of ["frente", "espalda"] as const) {
       const base = piece("L", kind);
       const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
-      const bb0 = bbox(base.outline), cx0 = (bb0.minX + bb0.maxX) / 2, top0 = shoulderTop(base);
-      const d0 = Math.abs(top0.x - cx0);
-      // Talle grande: el escote crece 3 %, el cuerpo 18 % (como en una moldería graduada).
-      const t: PatternPiece = {
-        ...base,
-        sizeLabel: "XL",
-        shoulderPoint: undefined,
-        outline: base.outline.map((p) => {
-          const dx = p.x - cx0, a = Math.abs(dx);
-          const nx = a <= d0 ? a * 1.03 : d0 * 1.03 + (a - d0) * 1.18;
-          return { x: cx0 + Math.sign(dx) * nx, y: top0.y + (p.y - top0.y) * 1.05 };
-        }),
-      };
-      const m = designToPiece(ref, base, t);
-      const n = neckBleedTransform(ref, base, t)!;
-      expect(n).not.toBeNull();
-      const clip = offset(base.outline, -1.5)!;
-      const main = clip.map((p) => apply(m, p));
-      const neck = clip.map((p) => apply(compose(m, n), p));
+      const t = graded(base, 1.03, 1.18, 1.05);
+      const clip = offset(base.outline, -0.5)!;
       const top = shoulderTop(t);
-      const near = offset(t.outline, -2.5)!.filter((p) => p.y < top.y + 120);
-      expect(near.filter((p) => !pointInPolygon(p, main)).length).toBeGreaterThan(0); // antes quedaba un hueco
-      expect(near.filter((p) => !pointInPolygon(p, main) && !pointInPolygon(p, neck)).length).toBe(0);
+      const near = offset(t.outline, -2)!.filter((p) => p.y < top.y + 150);
+      // Antes (una sola escala): quedaban puntos del hombro sin arte.
+      const m = designToPiece(ref, base, t);
+      const main = clip.map((p) => apply(m, p));
+      expect(near.filter((p) => !pointInPolygon(p, main)).length).toBeGreaterThan(0);
+      // Ahora: cada punto cae en alguna zona con arte.
+      const cells = designToPieceCells(ref, base, t)!;
+      expect(cells).not.toBeNull();
+      const miss = near.filter((p) => !cells.some((c) => pointInPolygon(p, c.clip) && pointInPolygon(p, clip.map((q) => apply(c.map, q)))));
+      expect(miss.length).toBe(0);
+      // Los puntos de la moldería caen en su lugar.
+      const fb = bodyFeatures(base.outline)!, ft = bodyFeatures(t.outline)!;
+      for (const [pb, pt] of [[{ x: fb.cx + fb.hps, y: fb.top }, { x: ft.cx + ft.hps, y: ft.top }], [fb.tip, { x: ft.tip.x, y: ft.tip.y }]] as const) {
+        const c = cells.find((c) => pointInPolygon({ x: pt.x - 0.5, y: pt.y + 0.5 }, c.clip))!;
+        const q = apply(c.map, pb);
+        expect(Math.hypot(q.x - pt.x, q.y - pt.y)).toBeLessThan(1);
+      }
     }
   });
-  it("en la moldería de prueba (escalada pareja) no hace falta", () => {
+  it("las zonas no dejan huecos entre sí", () => {
     const base = piece("L", "frente");
     const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
-    expect(neckBleedTransform(ref, base, piece("XL", "frente"))).toBeNull();
+    const t = graded(base, 1.03, 1.18, 1.05);
+    const cells = designToPieceCells(ref, base, t)!;
+    const tb = bbox(t.outline);
+    for (let y = tb.minY + 1; y < tb.maxY; y += 7) for (let x = tb.minX + 1; x < tb.maxX; x += 7) expect(cells.some((c) => pointInPolygon({ x, y }, offset(c.clip, 0.3)!))).toBe(true);
+  });
+  it("mismo talle: escala simple", () => {
+    const base = piece("L", "frente");
+    const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
+    expect(designToPieceCells(ref, base, base)).toBeNull();
   });
 });
 

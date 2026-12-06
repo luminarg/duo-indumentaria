@@ -15,7 +15,6 @@ import {
   lineTo,
   closePath,
   clip,
-  clipEvenOdd,
   endPath,
   fill,
   PDFOperator,
@@ -226,18 +225,24 @@ async function createPainter(doc: PDFDocument, background: BackgroundRule, asset
     if (bgPage && !(clipCanvas && clipCanvas.length === 0)) {
       // Lienzo del diseño → pieza. En modo "piezas" se recorta además por la
       // pieza del diseño, así no entra el contorno ni el arte de otra pieza.
-      if (clipCanvas && clipCanvas.length > 2 && !print.noBleed && print.neckBleed) {
-        // Escote: el arte achicado para que su cuello coincida con el de esta
-        // pieza (si no, en el punto alto del hombro queda una franja sin arte).
-        // Solo donde el arte de arriba no llega (recorte par-impar): si el arte
-        // tiene partes transparentes, esta copia no se ve a través.
-        const nt = compose(print.backgroundTransform, print.neckBleed);
-        const back = invA(nt);
-        const covered = clipCanvas.map((q) => apply(back, apply(print.backgroundTransform, q)));
-        const hole = offset(covered, -0.4) ?? covered;
-        page.pushOperators(pushGraphicsState(), cm(print.neckBleed), cm(print.backgroundTransform), ...pathOps(clipCanvas), ...pathOps(hole), clipEvenOdd(), endPath());
-        page.pushOperators(...artOps(page, bgPage, embeddedToCanvas(bgPage), compose(nt, pieceToPage), clipCanvas, hole), popGraphicsState());
-      }
+      // Zonas: una sola (la escala de siempre) o las de bodyWarp.
+      // Las zonas que no tocan la pieza (el margen de la grilla) no se dibujan.
+      const ob = bbox(outline);
+      const touches = (q: Poly) => {
+        const zb = bbox(q);
+        return Math.min(zb.maxX, ob.maxX) - Math.max(zb.minX, ob.minX) > 0.5 && Math.min(zb.maxY, ob.maxY) - Math.max(zb.minY, ob.minY) > 0.5;
+      };
+      const zones: { map: Affine; clip: Poly | null; region: Poly | null }[] = print.backgroundCells?.length
+        ? print.backgroundCells
+            .filter((c) => touches(c.clip))
+            .map((c) => {
+              const clipZ = offset(c.clip, 0.3) ?? c.clip;
+              // Para hornear solo el arte de esta zona (si no, el PDF repite todo el arte en cada una).
+              const back = invA(c.map);
+              return { map: c.map, clip: clipZ, region: (offset(clipZ, 6) ?? clipZ).map((q) => apply(back, q)) };
+            })
+        : [{ map: print.backgroundTransform, clip: null, region: null }];
+      const zoneClip = (z: { clip: Poly | null }) => (z.clip ? [...pathOps(z.clip), clip(), endPath()] : []);
       if (clipCanvas && clipCanvas.length > 2 && !print.noBleed) {
         // Sangrado: abajo, una copia del arte de esta pieza agrandada un 6 %
         // desde su centro. Si la pieza de otro talle no coincide exacto con
@@ -247,17 +252,33 @@ async function createPainter(doc: PDFDocument, background: BackgroundRule, asset
         const c = { x: (pb.minX + pb.maxX) / 2, y: (pb.minY + pb.maxY) / 2 };
         const k = 1.06;
         const grow: Affine = { a: k, b: 0, c: 0, d: k, e: c.x * (1 - k), f: c.y * (1 - k) };
-        page.pushOperators(pushGraphicsState(), cm(grow), cm(print.backgroundTransform), ...pathOps(clipCanvas), clip(), endPath());
         // Lo de adentro lo tapa el arte de arriba: alcanza con el borde.
         const cb = bbox(clipCanvas);
         const inset = (k - 1) * Math.max(cb.maxX - cb.minX, cb.maxY - cb.minY) + 10;
-        const cur = compose(compose(print.backgroundTransform, grow), pieceToPage);
-        page.pushOperators(...artOps(page, bgPage, embeddedToCanvas(bgPage), cur, clipCanvas, offset(clipCanvas, -inset)), popGraphicsState());
+        const inner = offset(clipCanvas, -inset);
+        for (const z of zones) {
+          // Por zonas: cada una crece desde el centro de la pieza lo justo para
+          // que en su borde más lejano sean ~4 mm (con 6 % parejo, en el hombro
+          // el arte se corría 20 mm y en el borde asomaba el color de al lado).
+          let g = grow;
+          if (z.clip) {
+            const zb = bbox(z.clip);
+            const xs = [Math.max(zb.minX, pb.minX), Math.min(zb.maxX, pb.maxX)], ys = [Math.max(zb.minY, pb.minY), Math.min(zb.maxY, pb.maxY)];
+            const r = Math.max(40, ...xs.flatMap((x) => ys.map((y) => Math.hypot(x - c.x, y - c.y))));
+            const kz = 1 + 4 / r;
+            g = { a: kz, b: 0, c: 0, d: kz, e: c.x * (1 - kz), f: c.y * (1 - kz) };
+          }
+          page.pushOperators(pushGraphicsState(), ...zoneClip(z), cm(g), cm(z.map), ...pathOps(clipCanvas), clip(), endPath());
+          const cur = compose(compose(z.map, g), pieceToPage);
+          page.pushOperators(...artOps(page, bgPage, embeddedToCanvas(bgPage), cur, z.region ? (offset(z.region, 8) ?? z.region) : clipCanvas, inner), popGraphicsState());
+        }
       }
-      page.pushOperators(pushGraphicsState(), cm(print.backgroundTransform));
-      if (clipCanvas && clipCanvas.length > 2) page.pushOperators(...pathOps(clipCanvas), clip(), endPath());
-      const visible = clipCanvas && clipCanvas.length > 2 ? clipCanvas : outline.map((q) => apply(invA(print.backgroundTransform), q));
-      page.pushOperators(...artOps(page, bgPage, embeddedToCanvas(bgPage), compose(print.backgroundTransform, pieceToPage), visible), popGraphicsState());
+      for (const z of zones) {
+        page.pushOperators(pushGraphicsState(), ...zoneClip(z), cm(z.map));
+        if (clipCanvas && clipCanvas.length > 2) page.pushOperators(...pathOps(clipCanvas), clip(), endPath());
+        const visible = z.region ?? (clipCanvas && clipCanvas.length > 2 ? clipCanvas : outline.map((q) => apply(invA(z.map), q)));
+        page.pushOperators(...artOps(page, bgPage, embeddedToCanvas(bgPage), compose(z.map, pieceToPage), visible), popGraphicsState());
+      }
     }
 
     // 2. Elementos anclados (escudo, sponsors), también recortados.

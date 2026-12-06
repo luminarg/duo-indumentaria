@@ -398,10 +398,11 @@ export type PrintPiece = {
   /** Recorte extra del arte, en coordenadas del lienzo (modo "piezas": la pieza del diseño). */
   backgroundClip?: Poly | null;
   /**
-   * Arte de abajo para completar el escote en talles distintos del base: se
-   * aplica en la pieza después de backgroundTransform (ver neckBleedTransform).
+   * Frente y espalda en talles distintos del base (modo piezas): el arte va
+   * por zonas, cada una con su transformación lienzo→pieza (ver bodyWarp), para
+   * que cuello y hombro coincidan con la moldería. Si falta, backgroundTransform.
    */
-  neckBleed?: Affine | null;
+  backgroundCells?: { map: Affine; clip: Poly }[] | null;
   /** Archivo y color del fondo de ESTA pieza (en un rollo combinado cada prenda trae su diseño). */
   bgFile?: string | null;
   bgColor?: string | null;

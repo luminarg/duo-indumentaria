@@ -209,8 +209,21 @@ export type PieceInput = {
   sourceFilePath?: string | null;
 };
 
-/** Reemplaza las piezas de los talles recibidos (las de otros talles quedan). */
-export async function savePatternPieces(modelId: string, pieces: PieceInput[]) {
+/**
+ * Reemplaza las piezas de los talles recibidos (las de otros talles quedan).
+ * Devuelve el error en vez de tirarlo: en producción Next oculta el mensaje
+ * de los errores de las Server Actions y no se sabría qué pasó.
+ */
+export async function savePatternPieces(modelId: string, pieces: PieceInput[]): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await savePatternPiecesOrThrow(modelId, pieces);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function savePatternPiecesOrThrow(modelId: string, pieces: PieceInput[]) {
   await requireTeamMember();
   const supabase = await createClient();
   const sizes = [...new Set(pieces.map((p) => p.sizeLabel))];
