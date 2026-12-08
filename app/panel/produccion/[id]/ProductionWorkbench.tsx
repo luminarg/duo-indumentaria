@@ -848,13 +848,46 @@ export function ProductionWorkbench(props: {
             </div>
             {previewBySize.length ? (
               <div className="flex flex-wrap gap-6">
-                {previewBySize.map(({ size, prints }) => (
-                  <div key={size} className="flex gap-2 rounded-md border border-zinc-200 p-2">
-                    {prints.map((p) => (
-                      <PiecePreview key={p.key} print={p} fontInfo={fontInfo} bgImage={tplImage} safeMarginMm={config.safeMarginMm} contourMm={DEFAULT_SETTINGS.contourMm} bgColor={config.background.color} height={170} />
-                    ))}
-                  </div>
-                ))}
+                {previewBySize.map(({ size, prints }) => {
+                  // Grande: el cuerpo (frente —las dos mitades enfrentadas en la
+                  // campera—, espalda, piernas). Chico, abajo: el resto (cintura,
+                  // puños, cuello…), a la misma escala achicada.
+                  const main = prints.filter((p) => p.piece.kind !== "otra");
+                  const extras = prints.filter((p) => p.piece.kind === "otra");
+                  const MAIN_PX = 230;
+                  const mainH = Math.max(1, ...main.map((p) => { const bb = polyBox(p.piece.outline); return bb.maxY - bb.minY + 40; }));
+                  const pxPerMm = MAIN_PX / mainH;
+                  const hFor = (p: PrintPiece, k = 1, pad = 20) => { const bb = polyBox(p.piece.outline); return Math.max(36, (bb.maxY - bb.minY + 2 * pad) * pxPerMm * k); };
+                  const der = main.find((p) => p.piece.kind === "frente_der"), izq = main.find((p) => p.piece.kind === "frente_izq");
+                  const common = { fontInfo, bgImage: tplImage, safeMarginMm: config.safeMarginMm, contourMm: DEFAULT_SETTINGS.contourMm, bgColor: config.background.color };
+                  return (
+                    <div key={size} className="flex flex-col gap-3 rounded-md border border-zinc-200 p-3">
+                      <div className="flex flex-wrap items-end gap-4">
+                        {der && izq && (
+                          <figure className="flex flex-col items-center gap-1">
+                            <div className="flex items-end">
+                              <PiecePreview print={der} {...common} pad={3} caption={false} height={hFor(der, 1, 3)} />
+                              <PiecePreview print={izq} {...common} pad={3} caption={false} height={hFor(izq, 1, 3)} />
+                            </div>
+                            <figcaption className="text-xs text-zinc-500">Frente (der. · izq.) · {size}</figcaption>
+                          </figure>
+                        )}
+                        {main
+                          .filter((p) => p !== der && p !== izq)
+                          .map((p) => (
+                            <PiecePreview key={p.key} print={p} {...common} height={hFor(p)} />
+                          ))}
+                      </div>
+                      {extras.length > 0 && (
+                        <div className="flex flex-wrap items-end gap-3 border-t border-zinc-100 pt-2">
+                          {extras.map((p) => (
+                            <PiecePreview key={p.key} print={p} {...common} showGrid={false} height={hFor(p, 0.55)} />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <p className="text-sm text-zinc-500">No hay prendas de esta variante en el pedido.</p>

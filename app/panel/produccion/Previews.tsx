@@ -35,7 +35,12 @@ export function PiecePreview({
   fontInfo = {},
   bgImage,
   showGrid = true,
+  pad = 20,
+  caption = true,
 }: {
+  /** Margen alrededor de la pieza (mm). */
+  pad?: number;
+  caption?: boolean;
   print: PrintPiece;
   fontInfo?: FontInfo;
   /** Imagen del lienzo de la plantilla (se recorta por la pieza). */
@@ -48,7 +53,6 @@ export function PiecePreview({
 }) {
   const { piece } = print;
   const b = bbox(piece.outline);
-  const pad = 20;
   const u = gridUnit(piece);
   const top = shoulderTop(piece);
   const outer = offset(piece.outline, contourMm);
@@ -142,10 +146,10 @@ export function PiecePreview({
           </text>
         ))}
       </svg>
-      <figcaption className="text-xs text-zinc-500">
+      {caption && <figcaption className="text-xs text-zinc-500">
         {piece.kind === "otra" && piece.name ? piece.name : KIND_LABEL[piece.kind]}
         {(piece.copies ?? 1) > 1 ? ` ×${piece.copies}` : ""} · {piece.sizeLabel}
-      </figcaption>
+      </figcaption>}
     </figure>
   );
 }
