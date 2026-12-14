@@ -104,6 +104,7 @@ export default async function PedidoPublicoPage({
       description: r.description,
       requiresNumber: r.requires_number,
       requiresName: r.requires_name,
+      requiresFrontName: !!r.requires_front_name,
       quantityQuoted: r.quantity_quoted,
       unitPrice: Number(r.unit_price),
       sizes: (articleType?.article_type_sizes ?? [])
@@ -115,6 +116,7 @@ export default async function PedidoPublicoPage({
         .map((it) => ({
           size: it.size_label ?? "",
           individualName: it.individual_name ?? "",
+          individualFrontName: it.front_name ?? "",
           individualNumber: it.individual_number ?? "",
           quantity: it.quantity,
         })),
@@ -128,6 +130,7 @@ export default async function PedidoPublicoPage({
     .map((it) => ({
       size: it.size_label ?? "",
       individualName: it.individual_name ?? "",
+      individualFrontName: it.front_name ?? "",
       individualNumber: it.individual_number ?? "",
       quantity: it.quantity,
     }));

@@ -1321,6 +1321,19 @@ function DesignForm({
           <div key={el.id} className="flex flex-col gap-2 rounded-md border border-zinc-200 p-3">
             <div className="grid grid-cols-2 gap-2">
               <Input label="Nombre" value={el.label} onChange={(e) => setEl(i, { label: e.target.value })} />
+              <Select
+                label="Qué va"
+                value={el.content ?? "arte"}
+                onChange={(e) => {
+                  const content = e.target.value as "arte" | "nombre";
+                  setEl(i, content === "nombre"
+                    ? { content, label: el.label || "Nombre adelante", style: el.style ?? { ...config.name.style }, textHeightMm: el.textHeightMm ?? { nino: 16, adulto: 22 } }
+                    : { content });
+                }}
+              >
+                <option value="arte">Arte (PDF)</option>
+                <option value="nombre">Nombre adelante</option>
+              </Select>
               <Select label="Pieza" value={el.pieceKind} onChange={(e) => setEl(i, { pieceKind: e.target.value as PieceKind })}>
                 {PIECE_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>{o.label}</option>
@@ -1352,13 +1365,25 @@ function DesignForm({
               ) : (
                 <Num label="Unidades desde el hombro" step={0.1} value={el.fromShoulderTopUnits} onChange={(n) => setEl(i, { fromShoulderTopUnits: n })} />
               )}
-              <Num label="Ancho adulto (mm)" value={el.widthMm.adulto} onChange={(n) => setEl(i, { widthMm: { ...el.widthMm, adulto: n } })} />
-              <Num label="Ancho niño (mm)" value={el.widthMm.nino} onChange={(n) => setEl(i, { widthMm: { ...el.widthMm, nino: n } })} />
+              <Num label={el.content === "nombre" ? "Ancho máximo adulto (mm)" : "Ancho adulto (mm)"} value={el.widthMm.adulto} onChange={(n) => setEl(i, { widthMm: { ...el.widthMm, adulto: n } })} />
+              <Num label={el.content === "nombre" ? "Ancho máximo niño (mm)" : "Ancho niño (mm)"} value={el.widthMm.nino} onChange={(n) => setEl(i, { widthMm: { ...el.widthMm, nino: n } })} />
+              {el.content === "nombre" && (
+                <>
+                  <Num label="Alto de la letra adulto (mm)" value={el.textHeightMm?.adulto ?? 22} onChange={(n) => setEl(i, { textHeightMm: { nino: el.textHeightMm?.nino ?? 16, adulto: n } })} />
+                  <Num label="Alto de la letra niño (mm)" value={el.textHeightMm?.nino ?? 16} onChange={(n) => setEl(i, { textHeightMm: { adulto: el.textHeightMm?.adulto ?? 22, nino: n } })} />
+                  {fontSelect("Fuente", el.style?.font ?? config.name.style.font, (font) => setEl(i, { style: { ...(el.style ?? config.name.style), font } }))}
+                  <TextStyleControls style={el.style ?? config.name.style} onChange={(st) => setEl(i, { style: { ...(el.style ?? config.name.style), ...st } })} />
+                </>
+              )}
             </div>
-            <label className="text-xs font-medium text-zinc-500">
-              PDF del arte {el.filePath ? "(cargado)" : ""}
-              <input type="file" accept="application/pdf" className="mt-1 block w-full text-sm" onChange={(e) => e.target.files?.[0] && onElementFile(i, e.target.files[0])} />
-            </label>
+            {el.content === "nombre" ? (
+              <p className="text-xs text-zinc-500">Usa el «nombre adelante» de cada prenda del pedido. Si una prenda no lo tiene, no se imprime nada. Si no entra en el ancho, se achica.</p>
+            ) : (
+              <label className="text-xs font-medium text-zinc-500">
+                PDF del arte {el.filePath ? "(cargado)" : ""}
+                <input type="file" accept="application/pdf" className="mt-1 block w-full text-sm" onChange={(e) => e.target.files?.[0] && onElementFile(i, e.target.files[0])} />
+              </label>
+            )}
             <button className="self-start text-xs text-red-600 hover:underline" onClick={() => update((c) => ({ ...c, elements: c.elements.filter((_, j) => j !== i) }))}>
               Quitar
             </button>
@@ -1478,19 +1503,19 @@ function DesignForm({
             <label className="flex items-center gap-2 text-sm text-zinc-700">
               <input
                 type="checkbox"
-                checked={!!config.sizeIndicator.allPieces}
+                checked={config.sizeIndicator.allPieces !== false}
                 onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, allPieces: e.target.checked } }))}
               />
-              En todas las piezas (campera, buzo)
+              En todas las piezas
             </label>
-            {config.sizeIndicator.allPieces && (
+            {config.sizeIndicator.allPieces !== false && (
               <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-50 p-2">
                 <p className="col-span-2 text-xs text-zinc-500">
-                  Cuerpo y mangas: abajo de la axila, contra la costura. Cintura, puños y el resto: abajo, contra un costado. El lado sale de «Lado».
+                  Frentes: abajo al centro. Espalda: abajo a la derecha. Mangas: en la axila. Cintura, puños y el resto: abajo, contra el costado de «Lado».
                 </p>
                 <Num
-                  label="Abajo de la axila (mm)"
-                  value={config.sizeIndicator.belowArmpitMm ?? 25}
+                  label="En la manga, abajo de la axila (mm)"
+                  value={config.sizeIndicator.belowArmpitMm ?? 8}
                   onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, belowArmpitMm: n } }))}
                 />
               </div>
@@ -1515,6 +1540,7 @@ function DesignForm({
                 )}
               </div>
             )}
+            {config.sizeIndicator.allPieces === false && (
             <Select
               label="En la remera va en"
               value={config.sizeIndicator.pieceKind === "espalda" ? "espalda" : "frente"}
@@ -1523,14 +1549,19 @@ function DesignForm({
               <option value="frente">Frente</option>
               <option value="espalda">Espalda</option>
             </Select>
+            )}
             <Select label="Lado" value={config.sizeIndicator.side} onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, side: e.target.value as WearerSide } }))}>
               {SIDE_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>{o.label}</option>
               ))}
             </Select>
             <div className="grid grid-cols-2 gap-2">
-              <Num label="Unidades desde el costado" step={0.1} value={config.sizeIndicator.fromSideUnits} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, fromSideUnits: n } }))} />
-              <Num label="Unidades desde la base" step={0.1} value={config.sizeIndicator.fromBaseUnits} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, fromBaseUnits: n } }))} />
+              {config.sizeIndicator.allPieces === false && (
+                <>
+                  <Num label="Unidades desde el costado" step={0.1} value={config.sizeIndicator.fromSideUnits} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, fromSideUnits: n } }))} />
+                  <Num label="Unidades desde la base" step={0.1} value={config.sizeIndicator.fromBaseUnits} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, fromBaseUnits: n } }))} />
+                </>
+              )}
               <Num label="Ancho (mm)" value={config.sizeIndicator.widthMm} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, widthMm: n } }))} />
               <Num label="Letra: % desde la izquierda" step={1} value={Math.round(config.sizeIndicator.textX * 100)} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, textX: n / 100 } }))} />
               <Num label="Letra: % desde arriba" step={1} value={Math.round(config.sizeIndicator.textY * 100)} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, textY: n / 100 } }))} />

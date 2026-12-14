@@ -78,6 +78,7 @@ export type OrderItemRow = {
   size_label: string | null;
   individual_name: string | null;
   individual_number: string | null;
+  front_name?: string | null;
   quantity: number | null;
   variant: string | null;
   requirement_id: string | null;
@@ -94,6 +95,7 @@ export function garmentsFromItems(items: OrderItemRow[], sizeLabels: Record<stri
         orderItemId: qty > 1 ? `${it.id}#${i + 1}` : it.id,
         sizeLabel: size,
         name: it.individual_name,
+        frontName: it.front_name ?? null,
         number: it.individual_number,
         variant: it.variant === "arquero" ? "arquero" : "jugador",
       });

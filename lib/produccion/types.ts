@@ -126,6 +126,13 @@ export type AnchoredElement = {
   aspect: number;
   /** Archivo del arte (PDF exportado de Corel) en Storage. */
   filePath?: string | null;
+  /**
+   * Qué va en el lugar: el arte (PDF) o el nombre adelante de cada prenda,
+   * escrito con `style`, de alto `textHeightMm` y como mucho `widthMm` de ancho.
+   */
+  content?: "arte" | "nombre";
+  style?: TextStyle;
+  textHeightMm?: Record<SizeGroup, number>;
 };
 
 export type TextStyle = {
@@ -377,6 +384,8 @@ export type GarmentRequest = {
   orderItemId: string;
   sizeLabel: string;
   name?: string | null;
+  /** Nombre adelante (independiente del de atrás). */
+  frontName?: string | null;
   number?: string | null;
   variant: "jugador" | "arquero";
 };

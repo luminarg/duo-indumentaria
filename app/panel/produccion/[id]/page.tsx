@@ -15,7 +15,7 @@ export default async function ProduccionPedidoPage({ params }: { params: Promise
       supabase.from("orders").select("id, order_number, status, team_or_group_name, contact_name").eq("id", id).single(),
       supabase
         .from("order_items")
-        .select("id, size_id, size_label, individual_name, individual_number, quantity, variant, requirement_id")
+        .select("*") // incluye front_name (nombre adelante) si ya se corrió la migración 038
         .eq("order_id", id),
       supabase
         .from("order_article_requirements")

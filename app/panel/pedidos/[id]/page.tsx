@@ -24,7 +24,7 @@ export default async function OrderDetailPage({
       supabase.from("order_resources").select("*").eq("order_id", id).order("uploaded_at", { ascending: false }),
       supabase
         .from("order_article_requirements")
-        .select("id, description, unit_price, quantity_quoted, article_type_id, requires_number, requires_name")
+        .select("*")
         .eq("order_id", id)
         .order("sort_order", { ascending: true }),
       supabase.from("internal_notes").select("*").eq("order_id", id).order("created_at", { ascending: false }),

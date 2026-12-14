@@ -5,7 +5,7 @@ import { ImageUp } from "lucide-react";
 import { submitPedido, uploadPedidoResource, deletePedidoResource, type SubmitPedidoInput } from "./actions";
 import { summarizeBySizeAndProduct } from "@/lib/orderSummary";
 
-type Row = { size: string; individualName: string; individualNumber: string; quantity: number };
+type Row = { size: string; individualName: string; individualFrontName?: string; individualNumber: string; quantity: number };
 
 type SizeGuideEntry = { label: string; measurements: string | null };
 
@@ -14,6 +14,8 @@ type Requirement = {
   description: string;
   requiresNumber: boolean;
   requiresName: boolean;
+  /** Nombre adelante, independiente del de atrás. */
+  requiresFrontName?: boolean;
   quantityQuoted: number | null;
   unitPrice: number;
   sizes: SizeGuideEntry[];
@@ -52,7 +54,7 @@ function isImage(name: string | null) {
 // true = el cliente carga una fila por persona (talle + nombre/número).
 // false = el cliente solo indica cantidad por talle.
 function isIndividualMode(req: Requirement) {
-  return req.requiresNumber || req.requiresName;
+  return req.requiresNumber || req.requiresName || !!req.requiresFrontName;
 }
 
 // Una fila cuenta solo si tiene talle y cantidad mayor a cero. Las filas
@@ -63,7 +65,7 @@ function isCountedRow(r: Row) {
 
 // Fila a medio cargar (nombre/número/cantidad pero sin talle): se avisa.
 function isIncompleteRow(r: Row) {
-  return r.size.trim() === "" && r.quantity > 0 && (r.individualName.trim() !== "" || r.individualNumber.trim() !== "");
+  return r.size.trim() === "" && r.quantity > 0 && (r.individualName.trim() !== "" || r.individualNumber.trim() !== "" || !!r.individualFrontName?.trim());
 }
 
 function NotOrdering({ onUndo, label }: { onUndo: () => void; label: string }) {
@@ -146,7 +148,7 @@ function IndividualRequirementFields({
       <SizeGuide sizes={req.sizes} />
       {rows.length === 0 && <NotOrdering onUndo={addRow} label="Agregar una persona" />}
       {rows.map((row, index) => (
-        <div key={index} className="grid grid-cols-2 gap-2 rounded-md border border-zinc-200 p-3 sm:grid-cols-4">
+        <div key={index} className={`grid grid-cols-2 gap-2 rounded-md border border-zinc-200 p-3 ${req.requiresFrontName ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
           {req.sizes.length > 0 ? (
             <select
               className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
@@ -171,12 +173,21 @@ function IndividualRequirementFields({
           {req.requiresName ? (
             <input
               className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
-              placeholder="Nombre"
+              placeholder={req.requiresFrontName ? "Nombre atrás" : "Nombre"}
               value={row.individualName}
               onChange={(e) => update(index, { individualName: e.target.value })}
             />
           ) : (
             <div />
+          )}
+          {req.requiresFrontName && (
+            <input
+              className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
+              placeholder="Nombre adel."
+              title="Nombre adelante"
+              value={row.individualFrontName ?? ""}
+              onChange={(e) => update(index, { individualFrontName: e.target.value })}
+            />
           )}
           {req.requiresNumber ? (
             <input
@@ -388,6 +399,7 @@ export function PedidoForm({
         rows: filtered.map((r) => ({
           size: r.size,
           individualName: req.requiresName ? r.individualName : "",
+          individualFrontName: req.requiresFrontName ? (r.individualFrontName ?? "") : "",
           individualNumber: req.requiresNumber ? r.individualNumber : "",
           quantity: r.quantity,
         })),

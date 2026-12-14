@@ -200,6 +200,8 @@ export async function createOrderRequirement(orderId: string, formData: FormData
     article_type_id: articleTypeId,
     requires_number: formData.get("requires_number") === "on",
     requires_name: formData.get("requires_name") === "on",
+    // Columna de la migración 038: solo si se marcó.
+    ...(formData.get("requires_front_name") === "on" ? { requires_front_name: true } : {}),
     sort_order: existing?.length ?? 0,
   });
   if (error) throw new Error("No se pudo agregar el artículo: " + error.message);
@@ -227,6 +229,7 @@ export async function updateOrderRequirement(requirementId: string, orderId: str
       article_type_id: articleTypeId,
       requires_number: formData.get("requires_number") === "on",
       requires_name: formData.get("requires_name") === "on",
+      requires_front_name: formData.get("requires_front_name") === "on",
     })
     .eq("id", requirementId);
   if (error) throw new Error("No se pudo guardar el artículo: " + error.message);

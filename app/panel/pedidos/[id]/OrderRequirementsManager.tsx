@@ -19,6 +19,7 @@ type Requirement = {
   article_type_id: string | null;
   requires_number: boolean;
   requires_name: boolean;
+  requires_front_name?: boolean;
 };
 
 type ArticleType = {
@@ -47,6 +48,7 @@ function RequirementRow({
     requirement.requires_number,
   );
   const [requiresName, setRequiresName] = useState(requirement.requires_name);
+  const [requiresFrontName, setRequiresFrontName] = useState(!!requirement.requires_front_name);
 
   function handleArticleTypeChange(id: string) {
     setArticleTypeId(id);
@@ -148,6 +150,15 @@ function RequirementRow({
           />
           Lleva nombre
         </label>
+        <label className="flex items-center gap-1 text-xs text-zinc-600">
+          <input
+            type="checkbox"
+            name="requires_front_name"
+            checked={requiresFrontName}
+            onChange={(e) => setRequiresFrontName(e.target.checked)}
+          />
+          Lleva nombre adelante
+        </label>
       </div>
       {error && <div className="mt-1 text-xs text-red-600">{error}</div>}
     </form>
@@ -173,6 +184,7 @@ export function OrderRequirementsManager({
   } | null>(null);
   const [askNumber, setAskNumber] = useState(false);
   const [askName, setAskName] = useState(false);
+  const [askFrontName, setAskFrontName] = useState(false);
 
   function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -184,6 +196,7 @@ export function OrderRequirementsManager({
     );
     setAskNumber(at?.requires_number ?? false);
     setAskName(at?.requires_name ?? false);
+    setAskFrontName(false);
     setPending({
       form,
       data,
@@ -198,6 +211,8 @@ export function OrderRequirementsManager({
     data.delete("requires_name");
     if (askNumber) data.set("requires_number", "on");
     if (askName) data.set("requires_name", "on");
+    data.delete("requires_front_name");
+    if (askFrontName) data.set("requires_front_name", "on");
     setPending(null);
     startTransition(async () => {
       try {
@@ -336,9 +351,17 @@ export function OrderRequirementsManager({
             />
             Lleva nombre
           </label>
+          <label className="flex items-center gap-1.5 text-sm text-zinc-700">
+            <input
+              type="checkbox"
+              checked={askFrontName}
+              onChange={(e) => setAskFrontName(e.target.checked)}
+            />
+            Lleva nombre adelante
+          </label>
         </div>
         <p className="mt-2 text-xs text-zinc-500">
-          {askNumber || askName
+          {askNumber || askName || askFrontName
             ? "El cliente va a cargar talle, nombre y número por cada unidad."
             : "El cliente solo va a indicar la cantidad por talle."}
         </p>

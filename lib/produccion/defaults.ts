@@ -107,7 +107,7 @@ function baseConfig(): DesignConfig {
       color: "auto",
     },
     sizeIndicator: {
-      enabled: false, // opcional: en algunas prendas va y en otras no
+      enabled: true, // en cada pieza, para juntarlas después del corte (taller, dic 2026)
       pieceKind: "frente", // solo en el frente
       side: "izquierda", // izquierda de quien usa (taller, nov 2026)
       fromSideUnits: 0.8,

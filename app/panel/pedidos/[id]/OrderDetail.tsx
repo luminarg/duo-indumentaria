@@ -43,6 +43,7 @@ type Item = {
   size_label: string | null;
   color: string | null;
   individual_name: string | null;
+  front_name?: string | null;
   individual_number: string | null;
   quantity: number;
   requirement_id: string | null;
@@ -274,7 +275,8 @@ export function OrderDetail({
                 <tr className="border-b border-zinc-200 text-zinc-500">
                   <th className="py-2 pr-4">Artículo</th>
                   <th className="py-2 pr-4">Talle</th>
-                  <th className="py-2 pr-4">Nombre</th>
+                  <th className="py-2 pr-4">{items.some((i) => i.front_name) ? "Nombre atrás" : "Nombre"}</th>
+                  {items.some((i) => i.front_name) && <th className="py-2 pr-4">Nombre adelante</th>}
                   <th className="py-2 pr-4">Número</th>
                   <th className="py-2 pr-4">Cant.</th>
                   <th className="py-2 pr-4">Precio unit.</th>
@@ -290,6 +292,7 @@ export function OrderDetail({
                       <td className="py-2 pr-4 text-zinc-500">{info?.description ?? "—"}</td>
                       <td className="py-2 pr-4">{item.size_label ?? "—"}</td>
                       <td className="py-2 pr-4">{item.individual_name ?? "—"}</td>
+                      {items.some((i) => i.front_name) && <td className="py-2 pr-4">{item.front_name ?? "—"}</td>}
                       <td className="py-2 pr-4">{item.individual_number ?? "—"}</td>
                       <td className="py-2 pr-4">{item.quantity}</td>
                       <td className="py-2 pr-4">{info ? formatMoney(unitPrice) : "—"}</td>

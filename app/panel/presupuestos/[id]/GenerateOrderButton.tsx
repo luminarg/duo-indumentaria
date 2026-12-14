@@ -25,6 +25,7 @@ type RequirementDraft = {
   articleTypeId: string | null;
   requiresNumber: boolean;
   requiresName: boolean;
+  requiresFrontName: boolean;
 };
 
 function formatMoney(value: number) {
@@ -42,6 +43,7 @@ export function GenerateOrderButton({ quoteId, items, articleTypes }: { quoteId:
       articleTypeId: i.article_type_id,
       requiresNumber: i.requires_number,
       requiresName: i.requires_name,
+      requiresFrontName: false,
     }))
   );
 
@@ -82,6 +84,7 @@ export function GenerateOrderButton({ quoteId, items, articleTypes }: { quoteId:
               articleTypeId: d.articleTypeId,
               requiresNumber: d.requiresNumber,
               requiresName: d.requiresName,
+              requiresFrontName: d.requiresFrontName,
               quantityQuoted: d.quantity,
               unitPrice: d.unitPrice,
             })),
@@ -120,9 +123,17 @@ export function GenerateOrderButton({ quoteId, items, articleTypes }: { quoteId:
                   />
                   Lleva nombre
                 </label>
+                <label className="flex items-center gap-1.5 text-xs text-zinc-600">
+                  <input
+                    type="checkbox"
+                    checked={d.requiresFrontName}
+                    onChange={(e) => update(d.itemId, { requiresFrontName: e.target.checked })}
+                  />
+                  Lleva nombre adelante
+                </label>
               </div>
               <p className="mt-1.5 text-[11px] text-zinc-400">
-                {d.requiresNumber || d.requiresName
+                {d.requiresNumber || d.requiresName || d.requiresFrontName
                   ? "El cliente va a cargar talle, nombre y número por cada unidad."
                   : "El cliente solo va a indicar la cantidad por talle."}
               </p>

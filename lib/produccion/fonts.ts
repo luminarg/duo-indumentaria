@@ -36,6 +36,6 @@ export function cssFamilyFor(path: string): string {
 
 /** Fuentes subidas que usa el diseño (sin la de por defecto). */
 export function usedFonts(c: DesignConfig): string[] {
-  const all = [c.number?.style?.font, c.name?.style?.font, c.sizeTag?.font, c.sizeIndicator?.font];
+  const all = [c.number?.style?.font, c.name?.style?.font, c.sizeTag?.font, c.sizeIndicator?.font, ...(c.elements ?? []).map((e) => (e.content === "nombre" ? e.style?.font : undefined))];
   return [...new Set(all.filter((f): f is string => !!f && f !== DEFAULT_FONT))];
 }

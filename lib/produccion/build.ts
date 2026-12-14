@@ -118,9 +118,10 @@ export function sideSeamTop(outline: Poly, side: "min" | "max"): Pt | null {
 }
 
 /**
- * Indicador de talle "en todas las piezas" (campera, buzo): dónde va el centro.
- * - Cuerpo: abajo de la axila, contra la costura del costado.
- * - Manga: abajo de la esquina de la sisa (la costura de abajo del brazo).
+ * Indicador de talle en cada pieza (para juntarlas después del corte):
+ * - Frente (y cada mitad del frente de una campera): abajo al centro.
+ * - Espalda: abajo a la derecha (del dibujo).
+ * - Manga: en el punto lateral de la axila (esquina de la sisa), apenas abajo.
  * - El resto (cintura, puños, capucha…): abajo, contra un costado.
  */
 export function indicatorEverywhere(piece: PatternPiece, side: "min" | "max", w: number, h: number, belowMm: number, margin: number) {
@@ -149,19 +150,18 @@ export function indicatorEverywhere(piece: PatternPiece, side: "min" | "max", w:
     return null;
   };
   const kind = piece.kind;
-  if (kind === "frente" || kind === "espalda" || isHalfFront(kind)) {
-    const a = sideSeamTop(piece.outline, side);
-    if (a) return search(a.y + belowMm + h / 2, 1);
-  }
+  if (kind === "frente" || isHalfFront(kind)) return cornerPlacement(piece.outline, w, h, margin, "centro");
+  if (kind === "espalda") return cornerPlacement(piece.outline, w, h, margin, "derecha");
   if (kind === "manga_izq" || kind === "manga_der") {
     // La copa (más ancha) arriba o abajo según cómo esté dibujada.
     const span = (y: number) => {
       const sp = spanAtY(piece.outline, y);
       return sp ? sp[1] - sp[0] : 0;
     };
-    const capTop = span(b.minY + 0.15 * H) >= span(b.maxY - 0.15 * H);
-    // Esquina de la sisa: el punto más afuera del lado pedido, del lado de la copa.
-    const pts = piece.outline.filter((q) => (capTop ? q.y < b.minY + 0.5 * H : q.y > b.maxY - 0.5 * H));
+    // La punta de la copa es la punta angosta (el puño, aunque sea corto, es más ancho).
+    const capTop = span(b.minY + 0.05 * H) <= span(b.maxY - 0.05 * H);
+    // Esquina de la sisa (axila): el punto más afuera del lado pedido.
+    const pts = piece.outline;
     const corner = pts.reduce((t, q) => ((side === "max" ? q.x > t.x : q.x < t.x) ? q : t), pts[0]);
     if (corner) return search(corner.y + (capTop ? 1 : -1) * (belowMm + h / 2), capTop ? 1 : -1);
   }
@@ -417,6 +417,18 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
 
       for (const el of design.elements.filter((e) => e.pieceKind === piece.kind)) {
         const pl = placeElement(piece, el);
+        if (el.content === "nombre") {
+          // Nombre adelante: texto en el lugar del elemento, del ancho del elemento como máximo.
+          const txt = g.frontName?.trim();
+          if (!txt) continue;
+          const style = el.style ?? design.name.style;
+          const h = el.textHeightMm?.[group] ?? 22;
+          const maxW = Math.min(pl.widthMm, availableWidth(piece, pl.center.y, pl.center.x, design.safeMarginMm));
+          const fit = fitText(txt, style, h, maxW, measure);
+          texts.push({ kind: "nombre", text: txt, center: pl.center, heightMm: fit.heightMm, widthMm: fit.widthMm, style });
+          if (fit.shrunk) pieceWarnings.push({ pieceId: piece.id, message: `El nombre de adelante «${txt}» se achicó a ${fit.heightMm.toFixed(0)} mm en talle ${piece.sizeLabel}` });
+          continue;
+        }
         elements.push({ elementId: el.id, label: el.label, filePath: el.filePath, ...pl });
         if (safeZoneOverflow(piece, pl.center, pl.widthMm, pl.heightMm, design.safeMarginMm) > 1) {
           pieceWarnings.push({
@@ -489,7 +501,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       // Indicador de talle tipo escudo (opcional): arte + letra del talle.
       const ind = design.sizeIndicator;
       const indOnLeg = !!ind?.enabled && !!ind.shortKind && ind.shortKind === piece.kind;
-      if (ind?.enabled && ((!ind.allPieces && ind.pieceKind === piece.kind) || indOnLeg)) {
+      if (ind?.enabled && ((ind.allPieces === false && ind.pieceKind === piece.kind) || indOnLeg)) {
         const u = gridUnit(piece);
         let center = { x: xFromWearerSide(piece, ind.side, ind.fromSideUnits), y: baselineY(piece) - ind.fromBaseUnits * u };
         let angle = 0;
@@ -544,7 +556,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
 
       // Indicador de talle en todas las piezas (campera, buzo).
       const indAll = design.sizeIndicator;
-      if (indAll?.enabled && indAll.allPieces && !isLeg(piece.kind)) {
+      if (indAll?.enabled && indAll.allPieces !== false && !isLeg(piece.kind)) {
         const w = indAll.widthMm, h = w * (indAll.artAspect || 1);
         let side: "min" | "max";
         if (isHalfFront(piece.kind)) side = halfFrontCenterSide(piece) === "min" ? "max" : "min"; // el costado, no el cierre
@@ -552,7 +564,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
           const ds = drawingSideFor(piece.kind === "otra" ? "frente" : piece.kind, indAll.side === "centro" ? "izquierda" : indAll.side);
           side = ds === "min" ? "min" : "max";
         }
-        const center = indicatorEverywhere(piece, side, w, h, indAll.belowArmpitMm ?? 25, Math.max(3, design.safeMarginMm));
+        const center = indicatorEverywhere(piece, side, w, h, indAll.belowArmpitMm ?? 8, Math.max(3, design.safeMarginMm));
         if (center) drawIndicator(piece, center, 0, { elements, texts, boxes, pieceWarnings });
         else pieceWarnings.push({ pieceId: piece.id, message: `No entra el indicador de talle en ${pieceLabel(piece).toLowerCase()} talle ${piece.sizeLabel}` });
       }

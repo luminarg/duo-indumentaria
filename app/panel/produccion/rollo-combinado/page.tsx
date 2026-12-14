@@ -36,7 +36,7 @@ export default async function RolloCombinadoPage({ searchParams }: { searchParam
 
   const none = { data: [] as never[] };
   const [{ data: items }, { data: requirements }, { data: designs }, { data: layouts }, { data: layoutItems }, { data: sizes }, { data: models }] = await Promise.all([
-    ids.length ? supabase.from("order_items").select("id, order_id, size_id, size_label, individual_name, individual_number, quantity, variant, requirement_id").in("order_id", ids) : none,
+    ids.length ? supabase.from("order_items").select("*").in("order_id", ids) : none,
     ids.length ? supabase.from("order_article_requirements").select("id, order_id, description, article_type_id").in("order_id", ids).order("sort_order", { ascending: true }) : none,
     ids.length
       ? supabase.from("order_designs").select("*").in("order_id", ids).order("version", { ascending: false })

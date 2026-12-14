@@ -8,6 +8,7 @@ import { z } from "zod";
 const rowSchema = z.object({
   size: z.string().min(1, "Falta el talle"),
   individualName: z.string().optional(),
+  individualFrontName: z.string().optional(),
   individualNumber: z.string().optional(),
   quantity: z.coerce.number().int().min(0),
 });
@@ -98,6 +99,8 @@ export async function submitPedido(input: SubmitPedidoInput) {
       order_id: order.id,
       requirement_id: req.requirementId,
       individual_name: row.individualName || null,
+      // Solo si alguien lo cargó (la columna es de la migración 038).
+      ...(row.individualFrontName?.trim() ? { front_name: row.individualFrontName.trim() } : {}),
       individual_number: row.individualNumber || null,
       quantity: row.quantity,
       size_label: row.size,

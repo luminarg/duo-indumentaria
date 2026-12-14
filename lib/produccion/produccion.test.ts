@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { assemblyTransforms, DEFAULT_ASSEMBLY, shoulderTip, sizeScale } from "./assembly";
-import { approxMeasurer, buildPrintPieces, contrastOn, sideSeamTop } from "./build";
+import { approxMeasurer, buildPrintPieces, contrastOn } from "./build";
 import { defaultDesignConfig, elementDefaults } from "./defaults";
 import { exportRollPdf, splitSegments } from "./exportPdf";
 import { apply, area, areaOutside, bbox, compose, minDistance, offset, pointInPolygon, rectPoly, spanAtY } from "./geometry";
@@ -151,7 +151,8 @@ describe("nombre, número y etiqueta", () => {
   });
 
   it("el indicador de talle tipo escudo va solo en el frente, con la letra encima", () => {
-    const d2 = { ...design, sizeIndicator: { ...design.sizeIndicator, enabled: true, artPath: "ind.pdf", artAspect: 3.7 } };
+    // Modo de una sola pieza (apagando "en todas las piezas").
+    const d2 = { ...design, sizeIndicator: { ...design.sizeIndicator, enabled: true, allPieces: false, artPath: "ind.pdf", artAspect: 3.7 } };
     const r = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d2, garments: [garments[0]], measure: approxMeasurer });
     const front = r.prints.find((p) => p.piece.kind === "frente")!;
     const back = r.prints.find((p) => p.piece.kind === "espalda")!;
@@ -1153,24 +1154,52 @@ describe("campera: frente en dos mitades, indicador en todas las piezas, piezas 
     expect(warnings.some((w) => /cierre/.test(w.message))).toBe(true);
   });
 
-  it("indicador en todas las piezas: abajo de la axila en el cuerpo, en las mangas y abajo en cintura y puños", () => {
+  it("indicador en todas las piezas: frentes abajo al centro, espalda abajo a la derecha, mangas en la axila", () => {
     const d = structuredClone(design);
-    d.sizeIndicator = { ...d.sizeIndicator, enabled: true, allPieces: true, widthMm: 20, artAspect: 1.2, artPath: null, belowArmpitMm: 25 };
+    d.sizeIndicator = { ...d.sizeIndicator, enabled: true, widthMm: 20, artAspect: 1.2, artPath: null, belowArmpitMm: 8 };
+    delete d.sizeIndicator.allPieces; // siempre en todas las piezas, salvo que se apague
     const { prints } = buildPrintPieces({ pieces: campera("L"), assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
     for (const p of prints) {
       expect(p.boxes.length, `${p.piece.kind} ${p.piece.name ?? ""}`).toBe(1);
       const bx = p.boxes[0];
       expect(areaOutside(rectPoly(bx.center.x, bx.center.y, bx.widthMm, bx.heightMm), p.piece.outline)).toBeLessThan(0.5);
     }
-    // En la mitad del frente: contra el costado (no el cierre) y abajo de la axila.
-    const izq = prints.find((p) => p.piece.kind === "frente_izq")!;
-    const b = bbox(izq.piece.outline);
-    expect(izq.boxes[0].center.x).toBeGreaterThan((b.minX + b.maxX) / 2);
-    const axila = sideSeamTop(izq.piece.outline, "max")!;
-    expect(izq.boxes[0].center.y).toBeGreaterThan(axila.y + 25);
+    for (const kind of ["frente_izq", "frente_der"]) {
+      const pr = prints.find((p) => p.piece.kind === kind)!;
+      const b = bbox(pr.piece.outline);
+      expect(Math.abs(pr.boxes[0].center.x - (b.minX + b.maxX) / 2)).toBeLessThan(0.15 * (b.maxX - b.minX));
+      expect(pr.boxes[0].center.y).toBeGreaterThan(b.maxY - 60);
+    }
+    const esp = prints.find((p) => p.piece.kind === "espalda")!;
+    const be = bbox(esp.piece.outline);
+    expect(esp.boxes[0].center.x).toBeGreaterThan(be.minX + 0.7 * (be.maxX - be.minX));
+    expect(esp.boxes[0].center.y).toBeGreaterThan(be.maxY - 60);
+    // Manga: arriba (en la sisa), contra un costado.
+    const manga = prints.find((p) => p.piece.kind === "manga_izq")!;
+    const bm = bbox(manga.piece.outline);
+    expect(manga.boxes[0].center.y).toBeLessThan(bm.minY + 0.6 * (bm.maxY - bm.minY));
     // Cintura: abajo.
     const cin = prints.find((p) => p.piece.name === "Cintura")!;
     expect(cin.boxes[0].center.y).toBeGreaterThan(70);
+  });
+
+  it("nombre adelante: elemento de texto con el nombre de adelante de cada prenda", () => {
+    const d = structuredClone(design);
+    d.sizeIndicator = { ...d.sizeIndicator, enabled: false };
+    d.elements = [{ ...d.elements[0], id: "na", label: "Nombre adelante", pieceKind: "frente", side: "derecha", fromSideUnits: 3, content: "nombre", widthMm: { nino: 60, adulto: 80 }, textHeightMm: { nino: 15, adulto: 20 } }];
+    const gg = [{ ...g[0], frontName: "JUANCHO", name: "PEREZ" }, { orderItemId: "b", sizeLabel: "L", variant: "jugador", name: "SIN ADELANTE" } as GarmentRequest];
+    const { prints } = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: gg, measure: approxMeasurer });
+    const fa = prints.find((p) => p.piece.kind === "frente" && p.garment.orderItemId === "a")!;
+    const t = fa.texts.find((x) => x.kind === "nombre")!;
+    expect(t.text).toBe("JUANCHO");
+    expect(t.widthMm).toBeLessThanOrEqual(80.01);
+    expect(t.heightMm).toBeLessThanOrEqual(20.01);
+    // Derecha de quien la usa = izquierda del dibujo.
+    const b = bbox(fa.piece.outline);
+    expect(t.center.x).toBeLessThan((b.minX + b.maxX) / 2);
+    // Sin nombre adelante: no va nada (no usa el de atrás).
+    const fb = prints.find((p) => p.piece.kind === "frente" && p.garment.orderItemId === "b")!;
+    expect(fb.texts.some((x) => x.kind === "nombre")).toBe(false);
   });
 
   it("piezas que no se usan en este trabajo y color liso", () => {

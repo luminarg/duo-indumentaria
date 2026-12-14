@@ -278,6 +278,7 @@ export async function generateOrderFromQuote(
     articleTypeId: string | null;
     requiresNumber: boolean;
     requiresName: boolean;
+    requiresFrontName?: boolean;
     quantityQuoted: number;
     unitPrice: number;
   }[],
@@ -325,6 +326,7 @@ export async function generateOrderFromQuote(
         article_type_id: r.articleTypeId,
         requires_number: r.requiresNumber,
         requires_name: r.requiresName,
+        ...(r.requiresFrontName ? { requires_front_name: true } : {}),
         quantity_quoted: r.quantityQuoted,
         unit_price: r.unitPrice,
         sort_order: i,
