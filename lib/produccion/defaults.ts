@@ -1,4 +1,4 @@
-import type { DesignConfig } from "./types";
+import type { DesignConfig, SizeIndicatorRule } from "./types";
 
 // Valores por defecto de un diseño nuevo, tomados del relevamiento.
 // Los marcados con "SUPUESTO" no salieron del cuestionario: hay que
@@ -17,14 +17,37 @@ export type GarmentKind = "remera" | "short";
  */
 export function elementDefaults(label: string, kind: GarmentKind, index = 0) {
   const l = label.trim().toLowerCase();
+  // Sponsor: remera, frente, centrado a 7 unidades del hombro (taller, dic 2026).
+  if (l.includes("sponsor") && kind !== "short")
+    return { pieceKind: "frente" as const, side: "centro" as const, fromSideUnits: 0, fromShoulderTopUnits: 7, fromBaseUnits: undefined };
   const isDuo = l.includes("duo") || (!/escudo|marca/.test(l) && index > 0);
+  // Short (taller, dic 2026): escudo en la pierna derecha a 3,4 del costado y
+  // 2,6 de la base; Duo en la misma pierna, a 3,4 del costado y 2,2 de la base.
   if (kind === "short")
     return isDuo
-      ? { pieceKind: "pierna_izq" as const, side: "izquierda" as const, fromSideUnits: 3.5, fromBaseUnits: 2.5, fromShoulderTopUnits: 7.5 }
-      : { pieceKind: "pierna_der" as const, side: "derecha" as const, fromSideUnits: 3.5, fromBaseUnits: 2.5, fromShoulderTopUnits: 7.5 };
+      ? { pieceKind: "pierna_der" as const, side: "derecha" as const, fromSideUnits: 3.4, fromBaseUnits: 2.2, fromShoulderTopUnits: 7.8 }
+      : { pieceKind: "pierna_der" as const, side: "derecha" as const, fromSideUnits: 3.4, fromBaseUnits: 2.6, fromShoulderTopUnits: 7.4 };
   return isDuo
     ? { pieceKind: "frente" as const, side: "derecha" as const, fromSideUnits: 2.1, fromShoulderTopUnits: 1.8, fromBaseUnits: undefined }
     : { pieceKind: "frente" as const, side: "izquierda" as const, fromSideUnits: 3, fromShoulderTopUnits: 4.2, fromBaseUnits: undefined };
+}
+
+/**
+ * Ubicación sugerida del indicador de talle según la pieza (taller, dic 2026).
+ * Se cargan al elegir la pieza y se pueden cambiar.
+ *  - Espalda: al centro, a 8 mm de arriba (el cuello).
+ *  - Frente: a 25 mm del costado derecho y 60 mm de la base.
+ *  - Cuello de campera (y otras piezas extra): al centro, a 10 mm de la base.
+ *  - Pierna (short, pantalón): arriba, en la esquina alta de la cintura,
+ *    siguiendo su pendiente, a 15 mm de la cintura y 15 mm del tiro.
+ *  - Manga: al centro, a 20 mm de la base.
+ */
+export function indicatorDefaultsFor(key: string): Pick<SizeIndicatorRule, "target" | "posX" | "posY" | "waistAlongMm" | "waistBelowMm"> {
+  if (key === "pierna_izq" || key === "pierna_der") return { target: key, waistAlongMm: 15, waistBelowMm: 15 };
+  if (key === "espalda") return { target: key, posX: { from: "centro", mm: 0 }, posY: { from: "arriba", mm: 8 } };
+  if (key === "frente" || key === "frente_izq" || key === "frente_der") return { target: key, posX: { from: "derecha", mm: 25 }, posY: { from: "abajo", mm: 60 } };
+  if (key === "manga_izq" || key === "manga_der") return { target: key, posX: { from: "centro", mm: 0 }, posY: { from: "abajo", mm: 20 } };
+  return { target: key, posX: { from: "centro", mm: 0 }, posY: { from: "abajo", mm: 10 } };
 }
 
 export function defaultDesignConfig(kind: GarmentKind = "remera"): DesignConfig {
@@ -34,11 +57,13 @@ export function defaultDesignConfig(kind: GarmentKind = "remera"): DesignConfig 
     c.collars = { ...c.collars, enabled: false }; // el short no lleva cuello
     // Número del short: en la pierna izquierda, en el mismo lugar que el
     // escudo (que va en la derecha) pero del otro lado, arriba de la marca.
-    c.number = { ...c.number, pieceKinds: ["pierna_izq"], shortSide: "delantero", shortFromSideUnits: 3.5, shortFromBaseUnits: 4.6 };
-    // Indicador de talle del short: pierna izquierda, esquina alta de la cintura.
+    // Número del short: pierna izquierda, 3,4 del costado y 2,7 de la base (taller, dic 2026).
+    c.number = { ...c.number, pieceKinds: ["pierna_izq"], shortSide: "delantero", shortFromSideUnits: 3.4, shortFromBaseUnits: 2.7 };
+    // Indicador de talle del short: pierna derecha, esquina alta de la cintura.
     c.sizeIndicator = {
       ...c.sizeIndicator,
-      shortKind: "pierna_izq",
+      ...indicatorDefaultsFor("pierna_der"),
+      shortKind: "pierna_der",
       shortAlongWaistUnits: 1,
       shortBelowWaistUnits: 0.4,
       widthMm: 76,
@@ -82,8 +107,8 @@ function baseConfig(): DesignConfig {
       heightMm: { adulto: 200, nino: 170 }, // relevamiento
       frontHeightMm: { adulto: 80, nino: 70 }, // SUPUESTO
       fromShoulderTopUnits: 6.2, // SUPUESTO
-      frontFromShoulderTopUnits: 3.5,
-      frontSide: "derecha",
+      frontFromShoulderTopUnits: 5.7, // número al frente: centrado a 5,7 del hombro (taller, dic 2026)
+      frontSide: "centro",
       frontFromSideUnits: 2.5,
       shortHeightMm: { adulto: 100, nino: 80 }, // SUPUESTO
       shortSide: "delantero", // SUPUESTO
@@ -107,8 +132,9 @@ function baseConfig(): DesignConfig {
       color: "auto",
     },
     sizeIndicator: {
-      enabled: true, // en cada pieza, para juntarlas después del corte (taller, dic 2026)
-      pieceKind: "frente", // solo en el frente
+      enabled: true,
+      pieceKind: "frente",
+      ...indicatorDefaultsFor("frente"),
       side: "izquierda", // izquierda de quien usa (taller, nov 2026)
       fromSideUnits: 0.8,
       fromBaseUnits: 2.2,
@@ -134,5 +160,6 @@ function baseConfig(): DesignConfig {
       separatorColor: "auto",
     },
     safeMarginMm: 10, // relevamiento
+    cuffSim: { enabled: false, heightMm: 40, color: "#000000" },
   };
 }

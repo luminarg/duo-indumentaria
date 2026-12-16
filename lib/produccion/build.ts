@@ -1,6 +1,6 @@
 import { assemblyTransforms, backgroundTransform, sizeScale } from "./assembly";
-import { area, areaOutside, bbox, compose, intersectionArea, offset, rectPoly, spanAtY, translate, union } from "./geometry";
-import { baselineY, drawingSideFor, gridUnit, gridUnitY, halfFrontCenterSide, legGridPoint, normalizeSize, placeElement, safeZoneOverflow, shoulderTop, sizeGroupOf, xFromWearerSide, yFromShoulderTop } from "./rules";
+import { area, areaOutside, bbox, compose, intersect, intersectionArea, offset, rectPoly, spanAtY, translate, union } from "./geometry";
+import { baselineY, gridUnit, gridUnitY, halfFrontCenterSide, legGridPoint, normalizeSize, placeElement, safeZoneOverflow, shoulderTop, sizeGroupOf, xFromWearerSide, yFromShoulderTop } from "./rules";
 import type {
   Affine,
   AssemblyRule,
@@ -166,6 +166,114 @@ export function indicatorEverywhere(piece: PatternPiece, side: "min" | "max", w:
     if (corner) return search(corner.y + (capTop ? 1 : -1) * (belowMm + h / 2), capTop ? 1 : -1);
   }
   return cornerPlacement(piece.outline, w, h, margin, side === "max" ? "derecha" : "izquierda");
+}
+
+/** Cruces de la horizontal y con el contorno: [el de más a la izquierda, el de más a la derecha]. */
+function outerSpanAtY(poly: Poly, y: number): [number, number] | null {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j], c = poly[i];
+    if ((a.y - y) * (c.y - y) > 0 || a.y === c.y) continue;
+    const x = a.x + ((y - a.y) / (c.y - a.y)) * (c.x - a.x);
+    lo = Math.min(lo, x);
+    hi = Math.max(hi, x);
+  }
+  return hi > lo ? [lo, hi] : null;
+}
+
+/** Cruces de la vertical x con el contorno: [arriba, abajo]. */
+function edgesAtX(poly: Poly, x: number): [number, number] | null {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j], c = poly[i];
+    if ((a.x - x) * (c.x - x) > 0 || a.x === c.x) continue;
+    const y = a.y + ((x - a.x) / (c.x - a.x)) * (c.y - a.y);
+    lo = Math.min(lo, y);
+    hi = Math.max(hi, y);
+  }
+  return hi > lo ? [lo, hi] : null;
+}
+
+/**
+ * Indicador a tantos mm de los bordes de la pieza (medidos desde el borde del
+ * arte hasta la línea de la pieza, en esa altura o en ese ancho):
+ * posX desde la izquierda/derecha del dibujo o centrado; posY desde arriba o
+ * desde abajo. Devuelve el centro.
+ */
+export function indicatorAtMm(
+  outline: Poly,
+  w: number,
+  h: number,
+  posX: { from: "izquierda" | "derecha" | "centro"; mm: number } = { from: "centro", mm: 0 },
+  posY: { from: "arriba" | "abajo"; mm: number } = { from: "abajo", mm: 10 }
+): Pt | null {
+  const b = bbox(outline);
+  let c: Pt = { x: (b.minX + b.maxX) / 2, y: posY.from === "arriba" ? b.minY + posY.mm + h / 2 : b.maxY - posY.mm - h / 2 };
+  // Se ajusta x e y alternando (el borde depende de la altura y viceversa).
+  for (let k = 0; k < 6; k++) {
+    // Horizontal: bordes izquierdo y derecho a lo alto del arte.
+    let left = -Infinity, right = Infinity;
+    for (const yy of [c.y - h / 2, c.y, c.y + h / 2]) {
+      const sp = outerSpanAtY(outline, yy);
+      if (!sp) continue;
+      left = Math.max(left, sp[0]);
+      right = Math.min(right, sp[1]);
+    }
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+    // Al centro: el centro de la pieza (no se corre por el escote o la sisa).
+    const x = posX.from === "izquierda" ? left + posX.mm + w / 2 : posX.from === "derecha" ? right - posX.mm - w / 2 : (b.minX + b.maxX) / 2;
+    // Vertical: borde de arriba (o de abajo) a lo ancho del arte.
+    let top = -Infinity, bottom = Infinity;
+    for (const xx of [x - w / 2, x, x + w / 2]) {
+      const e = edgesAtX(outline, xx);
+      if (!e) continue;
+      top = Math.max(top, e[0]);
+      bottom = Math.min(bottom, e[1]);
+    }
+    if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
+    const y = posY.from === "arriba" ? top + posY.mm + h / 2 : bottom - posY.mm - h / 2;
+    if (Math.abs(x - c.x) < 0.01 && Math.abs(y - c.y) < 0.01) break;
+    c = { x, y };
+  }
+  return c;
+}
+
+/** Talle para costurera (texto chico) en un rincón de la base. */
+function sizeTagText(
+  piece: PatternPiece,
+  tag: DesignConfig["sizeTag"],
+  bgColor: string | null | undefined,
+  measure: TextMeasurer,
+  corner: "derecha" | "izquierda" | "centro",
+  flipped = false
+): PlacedText | null {
+  const color = !tag.color || tag.color === "auto" ? contrastOn(bgColor) : tag.color;
+  const style: TextStyle = { font: tag.font || DEFAULT_FONT, fill: color };
+  const w = measure(piece.sizeLabel, style.font, tag.heightMm);
+  const pb = bbox(piece.outline);
+  const pc = { x: (pb.minX + pb.maxX) / 2, y: (pb.minY + pb.maxY) / 2 };
+  const flip = (p: { x: number; y: number }) => ({ x: 2 * pc.x - p.x, y: 2 * pc.y - p.y });
+  const placeOn = flipped ? piece.outline.map(flip) : piece.outline;
+  const c0 = cornerPlacement(placeOn, w, tag.heightMm, tag.marginMm, corner);
+  if (!c0) return null;
+  return { kind: "talle", text: piece.sizeLabel, center: flipped ? flip(c0) : c0, heightMm: tag.heightMm, widthMm: w, style, rotation: flipped ? 180 : 0 };
+}
+
+/**
+ * Simulador de puño: la franja de la pieza a menos de `heightMm` de la base
+ * (el ruedo de la manga o de la pierna), a todo el ancho.
+ */
+export function cuffBand(outline: Poly, heightMm: number, atTop = false): Poly | null {
+  const b = bbox(outline);
+  const y0 = atTop ? b.minY - 1 : b.maxY - heightMm;
+  const y1 = atTop ? b.minY + heightMm : b.maxY + 1;
+  const band: Poly = [
+    { x: b.minX - 1, y: y0 },
+    { x: b.maxX + 1, y: y0 },
+    { x: b.maxX + 1, y: y1 },
+    { x: b.minX - 1, y: y1 },
+  ];
+  return intersect(outline, band);
 }
 
 /**
@@ -481,42 +589,53 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       // (queda dentro del ruedo y no pisa el contorno).
       const tag = design.sizeTag;
       const boxes: PrintPiece["boxes"] = [];
-      if (tag.enabled && tag.pieceKinds.includes(piece.kind)) {
+      if (tag.enabled && tag.pieceKinds.includes(piece.kind) && !piece.id.includes("+")) {
         const color = !tag.color || tag.color === "auto" ? contrastOn(design.background.color) : tag.color;
         const style: TextStyle = { font: tag.font || DEFAULT_FONT, fill: color };
         const w = measure(piece.sizeLabel, style.font, tag.heightMm);
-        // El ruedo es la base de la pieza. Si esta pieza está dibujada al revés
-        // respecto del talle base (puño o ruedo arriba), va arriba y dado vuelta.
-        const basePiece = base.find((p) => pieceKey(p) === pieceKey(piece));
-        const flipped = !!basePiece && rotatedVsBase(basePiece, piece);
-        const pb = bbox(piece.outline);
-        const pc = { x: (pb.minX + pb.maxX) / 2, y: (pb.minY + pb.maxY) / 2 };
-        const flip = (p: { x: number; y: number }) => ({ x: 2 * pc.x - p.x, y: 2 * pc.y - p.y });
-        const placeOn = flipped ? piece.outline.map(flip) : piece.outline;
-        const c0 = cornerPlacement(placeOn, w, tag.heightMm, tag.marginMm, tag.corner);
-        const center = c0 && flipped ? flip(c0) : c0;
-        if (center) texts.push({ kind: "talle", text: piece.sizeLabel, center, heightMm: tag.heightMm, widthMm: w, style, rotation: flipped ? 180 : 0 });
-        else pieceWarnings.push({ pieceId: piece.id, message: `No entra el talle en la esquina de ${piece.kind} talle ${piece.sizeLabel}` });
+        if ((piece.kind === "manga_izq" || piece.kind === "manga_der") && tag.sleeveAt !== "puno") {
+          // Manga: en el punto de la axila (lo más afuera de la manga, a un costado).
+          const side = tag.corner === "izquierda" ? "min" : "max";
+          const center = indicatorEverywhere(piece, side, w, tag.heightMm, 0.5, tag.marginMm);
+          if (center) texts.push({ kind: "talle", text: piece.sizeLabel, center, heightMm: tag.heightMm, widthMm: w, style, rotation: 0 });
+          else pieceWarnings.push({ pieceId: piece.id, message: `No entra el talle en la axila de ${piece.kind} talle ${piece.sizeLabel}` });
+        } else {
+          // El ruedo es la base de la pieza. Si esta pieza está dibujada al revés
+          // respecto del talle base (puño o ruedo arriba), va arriba y dado vuelta.
+          const basePiece = base.find((p) => pieceKey(p) === pieceKey(piece));
+          const flipped = !!basePiece && rotatedVsBase(basePiece, piece);
+          const tt = sizeTagText(piece, tag, design.background.color, measure, tag.corner, flipped);
+          if (tt) texts.push(tt);
+          else pieceWarnings.push({ pieceId: piece.id, message: `No entra el talle en la esquina de ${piece.kind} talle ${piece.sizeLabel}` });
+        }
       }
 
-      // Indicador de talle tipo escudo (opcional): arte + letra del talle.
+      // Indicador de talle tipo escudo (opcional): arte + letra del talle, en
+      // la pieza elegida (target), a tantos mm de los bordes.
       const ind = design.sizeIndicator;
-      const indOnLeg = !!ind?.enabled && !!ind.shortKind && ind.shortKind === piece.kind;
-      if (ind?.enabled && ((ind.allPieces === false && ind.pieceKind === piece.kind) || indOnLeg)) {
-        const u = gridUnit(piece);
-        let center = { x: xFromWearerSide(piece, ind.side, ind.fromSideUnits), y: baselineY(piece) - ind.fromBaseUnits * u };
+      const tgt = ind?.target ?? null;
+      const legacyLeg = !tgt && !!ind?.enabled && !!ind.shortKind && ind.shortKind === piece.kind;
+      const legacy = !tgt && !!ind?.enabled && ind.pieceKind === piece.kind;
+      if (ind?.enabled && ((tgt && tgt === pieceKey(piece)) || legacy || legacyLeg)) {
+        const w = ind.widthMm, h = w * (ind.artAspect || 1);
+        let center: Pt | null;
         let angle = 0;
-        if (indOnLeg) {
-          // Short: en la esquina alta de la cintura (tiro trasero), siguiendo
-          // la línea de la cintura hacia el otro costado.
+        if (isLeg(piece.kind)) {
+          // Pierna: en la esquina alta de la cintura (tiro), siguiendo la pendiente
+          // de la cintura, a tantos mm de la cintura y del tiro (bordes del arte).
           const c0 = waistCorner(piece);
           angle = c0.angle;
-          // Grilla del short: a lo largo de la cintura en décimos del ancho,
-          // hacia abajo en décimos del alto.
-          const along = (ind.shortAlongWaistUnits ?? 1) * u, below = (ind.shortBelowWaistUnits ?? 0.4) * gridUnitY(piece);
+          const along = tgt ? (ind.waistAlongMm ?? 15) + w / 2 : (ind.shortAlongWaistUnits ?? 1) * gridUnit(piece);
+          const below = tgt ? (ind.waistBelowMm ?? 15) + h / 2 : (ind.shortBelowWaistUnits ?? 0.4) * gridUnitY(piece);
           center = { x: c0.top.x + c0.dir.x * along + c0.down.x * below, y: c0.top.y + c0.dir.y * along + c0.down.y * below };
+        } else if (tgt) {
+          center = indicatorAtMm(piece.outline, w, h, ind.posX, ind.posY);
+        } else {
+          const u = gridUnit(piece);
+          center = { x: xFromWearerSide(piece, ind.side, ind.fromSideUnits), y: baselineY(piece) - ind.fromBaseUnits * u };
         }
-        drawIndicator(piece, center, angle, { elements, texts, boxes, pieceWarnings });
+        if (center) drawIndicator(piece, center, angle, { elements, texts, boxes, pieceWarnings });
+        else pieceWarnings.push({ pieceId: piece.id, message: `No entra el indicador de talle en ${pieceLabel(piece).toLowerCase()} talle ${piece.sizeLabel}` });
       }
 
       return { elements, texts, boxes, pieceWarnings };
@@ -555,19 +674,20 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       const { elements, texts, boxes, pieceWarnings } =
         halfContent.get(piece.id) ?? (isHalfFront(piece.kind) ? { elements: [], texts: [], boxes: [], pieceWarnings: [] } : content(piece));
 
-      // Indicador de talle en todas las piezas (campera, buzo).
-      const indAll = design.sizeIndicator;
-      if (indAll?.enabled && indAll.allPieces !== false && !isLeg(piece.kind) && !opt?.noSizeIndicator) {
-        const w = indAll.widthMm, h = w * (indAll.artAspect || 1);
-        let side: "min" | "max";
-        if (isHalfFront(piece.kind)) side = halfFrontCenterSide(piece) === "min" ? "max" : "min"; // el costado, no el cierre
-        else {
-          const ds = drawingSideFor(piece.kind === "otra" ? "frente" : piece.kind, indAll.side === "centro" ? "izquierda" : indAll.side);
-          side = ds === "min" ? "min" : "max";
-        }
-        const center = indicatorEverywhere(piece, side, w, h, indAll.belowArmpitMm ?? 8, Math.max(3, design.safeMarginMm));
+      // Talle para costurera en cada mitad del frente de la campera: en su
+      // rincón inferior del costado (no el del cierre).
+      const tagR = design.sizeTag;
+      if (isHalfFront(piece.kind) && tagR.enabled && (tagR.pieceKinds.includes("frente") || tagR.pieceKinds.includes(piece.kind))) {
+        const corner = halfFrontCenterSide(piece) === "min" ? "derecha" : "izquierda";
+        const tt = sizeTagText(piece, tagR, design.background.color, measure, corner);
+        if (tt) texts.push(tt);
+      }
+      // Indicador de talle en una mitad elegida a mano.
+      const indH = design.sizeIndicator;
+      if (isHalfFront(piece.kind) && indH?.enabled && indH.target === piece.kind) {
+        const w = indH.widthMm, h = w * (indH.artAspect || 1);
+        const center = indicatorAtMm(piece.outline, w, h, indH.posX, indH.posY);
         if (center) drawIndicator(piece, center, 0, { elements, texts, boxes, pieceWarnings });
-        else pieceWarnings.push({ pieceId: piece.id, message: `No entra el indicador de talle en ${pieceLabel(piece).toLowerCase()} talle ${piece.sizeLabel}` });
       }
 
       const t = c.t.get(piece.id);
@@ -597,6 +717,23 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
       // Color liso elegido para esta pieza.
       const solidColor = opt?.color || null;
       if (solidColor) bgClip = [];
+      // Simulador de puño: franja de color en la base de mangas (o piernas del short).
+      const cuff = design.cuffSim;
+      const fills: { poly: Poly; color: string }[] = [];
+      if (cuff?.enabled && cuff.heightMm > 0 && (piece.kind === "manga_izq" || piece.kind === "manga_der" || isLeg(piece.kind))) {
+        // La base es la punta ancha de la manga (la copa es la angosta) o el ruedo de la pierna.
+        const pb = bbox(piece.outline), H = pb.maxY - pb.minY;
+        const span = (y: number) => {
+          const sp = spanAtY(piece.outline, y);
+          return sp ? sp[1] - sp[0] : 0;
+        };
+        const legBase = isLeg(piece.kind) ? base.find((p) => pieceKey(p) === pieceKey(piece)) : null;
+        const baseOnTop = isLeg(piece.kind)
+          ? !!legBase && rotatedVsBase(legBase, piece) // pierna dibujada al revés
+          : span(pb.minY + 0.05 * H) > span(pb.maxY - 0.05 * H);
+        const band = cuffBand(piece.outline, cuff.heightMm, baseOnTop);
+        if (band) fills.push({ poly: band, color: cuff.color || "#000000" });
+      }
       const first = prints.length;
       prints.push({
         key: `${g.orderItemId}:${piece.id}`,
@@ -611,6 +748,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         elements,
         texts,
         boxes,
+        ...(fills.length ? { fills } : {}),
         warnings: pieceWarnings,
       });
       warnings.push(...pieceWarnings);

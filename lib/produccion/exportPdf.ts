@@ -281,6 +281,13 @@ async function createPainter(doc: PDFDocument, background: BackgroundRule, asset
       }
     }
 
+    // 1b. Color liso encima del arte (simulador de puño).
+    // (seguimos en coordenadas de la pieza y recortados por su línea)
+    for (const f of print.fills ?? []) {
+      const c = hexToRgb(f.color);
+      page.pushOperators(pushGraphicsState(), setFillingRgbColor(c.red, c.green, c.blue), ...pathOps(f.poly), fill(), popGraphicsState());
+    }
+
     // 2. Elementos anclados (escudo, sponsors), también recortados.
     for (const el of print.elements) {
       const art = el.filePath ? elementPages[el.filePath] : undefined;

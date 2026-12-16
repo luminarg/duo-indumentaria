@@ -69,6 +69,21 @@ export function appendCollarStrips(layout: RollLayout, strips: number, rule: Col
  * buzo (manga larga) y pantalón/short (piernas) no las llevan: el cuello, si
  * tiene, es una pieza del molde.
  */
+/**
+ * Simulador de puño: solo remera (la que lleva tiras de cuello) y short
+ * (piernas cortas; el pantalón largo no).
+ */
+export function cuffSimApplies(pieces: { kind: string; outline: { x: number; y: number }[] }[]): boolean {
+  const legs = pieces.filter((p) => p.kind === "pierna_izq" || p.kind === "pierna_der");
+  if (legs.length) {
+    return legs.every((p) => {
+      const xs = p.outline.map((q) => q.x), ys = p.outline.map((q) => q.y);
+      return Math.max(...ys) - Math.min(...ys) < 2 * (Math.max(...xs) - Math.min(...xs));
+    });
+  }
+  return collarsApply(pieces);
+}
+
 export function collarsApply(pieces: { kind: string; outline: { x: number; y: number }[] }[]): boolean {
   for (const p of pieces) {
     if (p.kind === "pierna_izq" || p.kind === "pierna_der" || p.kind === "frente_izq" || p.kind === "frente_der") return false;

@@ -89,6 +89,9 @@ export function PiecePreview({
             />
           </g>
         )}
+        {(print.fills ?? []).map((f, i) => (
+          <path key={`f${i}`} d={pathD(f.poly)} fill={f.color} clipPath={`url(#${clipId})`} />
+        ))}
         <g clipPath={`url(#${clipId})`} stroke="#f97316" strokeOpacity={showGrid ? 0.35 : 0} strokeWidth={1}>
           {lines.map((x) => (
             <line key={`v${x}`} x1={x} y1={b.minY} x2={x} y2={b.maxY} />

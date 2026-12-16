@@ -10,7 +10,7 @@ import { approxMeasurer, buildPrintPieces, type TextMeasurer } from "@/lib/produ
 import { assemblyFromRows, garmentsFromItems, normalizeConfig, pieceFromRow, type AssemblyRow, type OrderItemRow, type PatternPieceRow } from "@/lib/produccion/db";
 import { capHeightRatio, exportMockupPdf, exportPiecePages, exportRollPdf, pdfMeasurer } from "@/lib/produccion/exportPdf";
 import { cssFamilyFor, usedFonts, type FontEntry } from "@/lib/produccion/fonts";
-import { addCollarPanel, collarStripCount, collarsApply } from "@/lib/produccion/collars";
+import { addCollarPanel, collarStripCount, collarsApply, cuffSimApplies } from "@/lib/produccion/collars";
 import { groupIntoRolls } from "@/lib/produccion/rolls";
 import { sizeSheets } from "@/lib/produccion/sizeSheets";
 import { BUILTIN_TEMPLATES, canvasForPieces, renderTemplate, templateDefaults, type CanvasInfo, type CustomTemplate } from "@/lib/produccion/templates";
@@ -35,7 +35,7 @@ import { sampleMolds } from "@/lib/produccion/sampleMolds";
 import { DEFAULT_ASSEMBLY } from "@/lib/produccion/assembly";
 import type { AnchoredElement, DesignConfig, PieceKind, PrintPiece, RollLayout, TextAlign, TextStyle, TextRotation, WearerSide } from "@/lib/produccion/types";
 import Link from "next/link";
-import { elementDefaults, type GarmentKind } from "@/lib/produccion/defaults";
+import { elementDefaults, indicatorDefaultsFor, type GarmentKind } from "@/lib/produccion/defaults";
 import { cn } from "@/lib/cn";
 import { isHalfFront, isLeg, pieceKey, pieceLabel } from "@/lib/produccion/types";
 import { copyLayoutParams } from "@/lib/produccion/copyParams";
@@ -839,7 +839,7 @@ export function ProductionWorkbench(props: {
       )}
 
       <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} collarsOk={collarsApply(pieces)} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
+        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} collarsOk={collarsApply(pieces)} cuffOk={cuffSimApplies(pieces)} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
           pieceKinds={[...new Map(pieces.map((p) => [pieceKey(p), { key: pieceKey(p), label: pieceLabel(p) }])).values()]}
           template={{ canvas, custom: customTemplates, onUpload: onTemplateUpload, onDelete: onTemplateDelete }} />
 
@@ -1185,6 +1185,7 @@ function DesignForm({
   garmentKind,
   pieceKinds = [],
   collarsOk = true,
+  cuffOk = false,
 }: {
   config: DesignConfig;
   update: (fn: (c: DesignConfig) => DesignConfig) => void;
@@ -1200,6 +1201,7 @@ function DesignForm({
   garmentKind: GarmentKind;
   pieceKinds?: { key: string; label: string }[];
   collarsOk?: boolean;
+  cuffOk?: boolean;
   template: { canvas: CanvasInfo; custom: CustomTemplate[]; onUpload: (f: File, name: string) => void; onDelete: (id: string) => void };
 }) {
   const fontSelect = (label: string, value: string | undefined, set: (font: string) => void) => (
@@ -1217,6 +1219,14 @@ function DesignForm({
       c.elements[i] = { ...c.elements[i], ...patch, ...auto };
       return c;
     });
+  };
+  // Sponsor (remera): en el frente, centrado a 7 unidades del hombro.
+  const addSponsor = () => {
+    const id = crypto.randomUUID();
+    update((c) => ({
+      ...c,
+      elements: [...c.elements, { id, label: "Sponsor", ...elementDefaults("Sponsor", garmentKind, c.elements.length), widthMm: { adulto: 180, nino: 140 }, aspect: 0.4, filePath: null }],
+    }));
   };
   const addElement = () => {
     const id = crypto.randomUUID();
@@ -1348,6 +1358,11 @@ function DesignForm({
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-900">Escudo y elementos</h2>
           <div className="flex gap-1">
+            {garmentKind === "remera" && (
+              <Button size="sm" variant="ghost" onClick={addSponsor}>
+                + Sponsor
+              </Button>
+            )}
             {!config.elements.some((e) => e.content === "nombre") && (
               <Button size="sm" variant="ghost" onClick={addFrontName}>
                 + Nombre al frente
@@ -1451,7 +1466,12 @@ function DesignForm({
                 onChange={(e) =>
                   update((c) => ({
                     ...c,
-                    number: { ...c.number, pieceKinds: [...c.number.pieceKinds.filter((k) => k !== "frente"), ...(e.target.checked ? (["frente"] as PieceKind[]) : [])] },
+                    number: {
+                      ...c.number,
+                      pieceKinds: [...c.number.pieceKinds.filter((k) => k !== "frente"), ...(e.target.checked ? (["frente"] as PieceKind[]) : [])],
+                      // Ubicación sugerida al prenderlo: centrado a 5,7 del hombro (taller, dic 2026).
+                      ...(e.target.checked && !c.number.pieceKinds.includes("frente") ? { frontSide: "centro" as const, frontFromShoulderTopUnits: 5.7 } : {}),
+                    },
                   }))
                 }
               />
@@ -1516,9 +1536,42 @@ function DesignForm({
         {config.sizeTag.enabled && (
           <div className="grid grid-cols-2 gap-2 pl-6">
             <p className="col-span-2 text-xs text-zinc-500">
-              Al ras del borde donde se dobla para la costura, en frente, espalda y mangas (en la manga, en el puño). Queda dentro del dobladillo.
+              Frente y espalda: en el rincón de la base, al ras del borde (queda dentro del dobladillo). En la campera, en el rincón del costado de cada mitad.
             </p>
-            <Select label="Dónde" value={config.sizeTag.corner} onChange={(e) => update((c) => ({ ...c, sizeTag: { ...c.sizeTag, corner: e.target.value as "derecha" | "izquierda" | "centro" } }))}>
+            <div className="col-span-2 flex flex-wrap gap-3 text-sm text-zinc-700">
+              {([["frente", "Frente"], ["espalda", "Espalda"], ["manga_izq", "Mangas"], ...(hasLegs ? [["pierna_izq", "Piernas"]] : [])] as [PieceKind, string][]).map(([k, label]) => {
+                const kinds: PieceKind[] = k === "manga_izq" ? ["manga_izq", "manga_der"] : k === "pierna_izq" ? ["pierna_izq", "pierna_der"] : [k];
+                const on = kinds.every((x) => config.sizeTag.pieceKinds.includes(x));
+                return (
+                  <label key={k} className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) =>
+                        update((c) => ({
+                          ...c,
+                          sizeTag: {
+                            ...c.sizeTag,
+                            pieceKinds: e.target.checked ? [...new Set([...c.sizeTag.pieceKinds, ...kinds])] : c.sizeTag.pieceKinds.filter((x) => !kinds.includes(x)),
+                          },
+                        }))
+                      }
+                    />
+                    {label}
+                  </label>
+                );
+              })}
+            </div>
+            <Select
+              label="En la manga"
+              value={config.sizeTag.sleeveAt ?? "axila"}
+              onChange={(e) => update((c) => ({ ...c, sizeTag: { ...c.sizeTag, sleeveAt: e.target.value as "axila" | "puno" } }))}
+            >
+              <option value="axila">En el punto de la axila</option>
+              <option value="puno">En el puño</option>
+            </Select>
+            <div />
+            <Select label="Rincón de la base" value={config.sizeTag.corner} onChange={(e) => update((c) => ({ ...c, sizeTag: { ...c.sizeTag, corner: e.target.value as "derecha" | "izquierda" | "centro" } }))}>
               <option value="derecha">Esquina derecha</option>
               <option value="izquierda">Esquina izquierda</option>
               <option value="centro">Al centro</option>
@@ -1541,68 +1594,61 @@ function DesignForm({
               PDF del indicador, sin la letra del talle {config.sizeIndicator.artPath ? "(cargado)" : ""}
               <input type="file" accept="application/pdf" className="mt-1 block w-full text-sm" onChange={(e) => e.target.files?.[0] && onIndicatorFile(e.target.files[0])} />
             </label>
-            <label className="flex items-center gap-2 text-sm text-zinc-700">
-              <input
-                type="checkbox"
-                checked={config.sizeIndicator.allPieces !== false}
-                onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, allPieces: e.target.checked } }))}
-              />
-              En todas las piezas
-            </label>
-            {config.sizeIndicator.allPieces !== false && (
-              <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-50 p-2">
-                <p className="col-span-2 text-xs text-zinc-500">
-                  Frentes: abajo al centro. Espalda: abajo a la derecha. Mangas: en la axila. Cintura, puños y el resto: abajo, contra el costado de «Lado».
-                </p>
-                <Num
-                  label="En la manga, abajo de la axila (mm)"
-                  value={config.sizeIndicator.belowArmpitMm ?? 8}
-                  onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, belowArmpitMm: n } }))}
-                />
-              </div>
-            )}
-            {hasLegs && (
-              <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-50 p-2">
-                <Select
-                  label="En el short"
-                  value={config.sizeIndicator.shortKind ?? ""}
-                  onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, shortKind: (e.target.value || null) as "pierna_izq" | "pierna_der" | null } }))}
-                >
-                  <option value="">No va en el short</option>
-                  <option value="pierna_izq">Pierna izquierda</option>
-                  <option value="pierna_der">Pierna derecha</option>
-                </Select>
-                <div />
-                {config.sizeIndicator.shortKind && (
-                  <>
-                    <Num label="Unidades desde la esquina, por la cintura" step={0.1} value={config.sizeIndicator.shortAlongWaistUnits ?? 1} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, shortAlongWaistUnits: n } }))} hint="Décimos del ancho; desde la esquina alta, gira con la cintura" />
-                    <Num label="Unidades debajo de la cintura" hint="Décimos del alto de la pierna" step={0.05} value={config.sizeIndicator.shortBelowWaistUnits ?? 0.4} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, shortBelowWaistUnits: n } }))} />
-                  </>
-                )}
-              </div>
-            )}
-            {config.sizeIndicator.allPieces === false && (
-            <Select
-              label="En la remera va en"
-              value={config.sizeIndicator.pieceKind === "espalda" ? "espalda" : "frente"}
-              onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, pieceKind: e.target.value as PieceKind } }))}
-            >
-              <option value="frente">Frente</option>
-              <option value="espalda">Espalda</option>
-            </Select>
-            )}
-            <Select label="Lado" value={config.sizeIndicator.side} onChange={(e) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, side: e.target.value as WearerSide } }))}>
-              {SIDE_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </Select>
+            {(() => {
+              const ind = config.sizeIndicator;
+              const hasHalves = pieceKinds.some((k) => k.key === "frente_izq" || k.key === "frente_der");
+              const options = [
+                ...(hasHalves ? [{ key: "frente", label: "Frente (las dos mitades)" }] : []),
+                ...pieceKinds,
+              ];
+              const current = ind.target ?? (hasLegs ? (ind.shortKind ?? "pierna_der") : ind.pieceKind);
+              const setInd = (patch: Partial<typeof ind>) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, ...patch } }));
+              const onLeg = current === "pierna_izq" || current === "pierna_der";
+              const posX = ind.posX ?? indicatorDefaultsFor(current).posX ?? { from: "centro" as const, mm: 0 };
+              const posY = ind.posY ?? indicatorDefaultsFor(current).posY ?? { from: "abajo" as const, mm: 10 };
+              return (
+                <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-50 p-2">
+                  <Select
+                    label="Va en"
+                    value={current}
+                    onChange={(e) => setInd({ ...indicatorDefaultsFor(e.target.value), shortKind: null, allPieces: false })}
+                  >
+                    {options.map((o) => (
+                      <option key={o.key} value={o.key}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </Select>
+                  <p className="self-end text-xs text-zinc-500">Al elegir la pieza se carga la ubicación sugerida; después se puede cambiar.</p>
+                  {onLeg ? (
+                    <>
+                      <Num label="mm desde el tiro (por la cintura)" value={ind.waistAlongMm ?? 15} onChange={(n) => setInd({ target: current, waistAlongMm: n })} hint="Desde la esquina alta de la cintura; gira con su pendiente" />
+                      <Num label="mm debajo de la cintura" value={ind.waistBelowMm ?? 15} onChange={(n) => setInd({ target: current, waistBelowMm: n })} hint="En paralelo a la línea de la cintura" />
+                    </>
+                  ) : (
+                    <>
+                      <Select label="Horizontal" value={posX.from} onChange={(e) => setInd({ target: current, posX: { ...posX, from: e.target.value as "izquierda" | "derecha" | "centro" } })}>
+                        <option value="izquierda">Desde el borde izquierdo</option>
+                        <option value="derecha">Desde el borde derecho</option>
+                        <option value="centro">Al centro</option>
+                      </Select>
+                      {posX.from !== "centro" ? (
+                        <Num label="mm desde ese borde" value={posX.mm} onChange={(n) => setInd({ target: current, posX: { ...posX, mm: n } })} />
+                      ) : (
+                        <div />
+                      )}
+                      <Select label="Vertical" value={posY.from} onChange={(e) => setInd({ target: current, posY: { ...posY, from: e.target.value as "arriba" | "abajo" } })}>
+                        <option value="arriba">Desde arriba</option>
+                        <option value="abajo">Desde la base (abajo)</option>
+                      </Select>
+                      <Num label="mm desde ese borde" value={posY.mm} onChange={(n) => setInd({ target: current, posY: { ...posY, mm: n } })} />
+                      <p className="col-span-2 text-xs text-zinc-500">Los mm se miden del borde del indicador a la línea de la pieza (izquierda y derecha como se ve en el dibujo).</p>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
             <div className="grid grid-cols-2 gap-2">
-              {config.sizeIndicator.allPieces === false && (
-                <>
-                  <Num label="Unidades desde el costado" step={0.1} value={config.sizeIndicator.fromSideUnits} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, fromSideUnits: n } }))} />
-                  <Num label="Unidades desde la base" step={0.1} value={config.sizeIndicator.fromBaseUnits} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, fromBaseUnits: n } }))} />
-                </>
-              )}
               <Num label="Ancho (mm)" value={config.sizeIndicator.widthMm} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, widthMm: n } }))} />
               <Num label="Letra: % desde la izquierda" step={1} value={Math.round(config.sizeIndicator.textX * 100)} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, textX: n / 100 } }))} />
               <Num label="Letra: % desde arriba" step={1} value={Math.round(config.sizeIndicator.textY * 100)} onChange={(n) => update((c) => ({ ...c, sizeIndicator: { ...c.sizeIndicator, textY: n / 100 } }))} />
@@ -1642,6 +1688,36 @@ function DesignForm({
           </div>
         )}
       </Card>
+      {cuffOk && (
+        <Card className="flex flex-col gap-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-zinc-900">
+            <input
+              type="checkbox"
+              checked={!!config.cuffSim?.enabled}
+              onChange={(e) => update((c) => ({ ...c, cuffSim: { heightMm: 40, color: "#000000", ...(c.cuffSim ?? {}), enabled: e.target.checked } }))}
+            />
+            Simulador de puño
+          </label>
+          {config.cuffSim?.enabled && (
+            <div className="grid grid-cols-2 gap-2">
+              <p className="col-span-2 text-xs text-zinc-500">Franja de color en la base de las mangas (en el short, de las piernas), a todo el ancho.</p>
+              <Num label="Alto desde la base (mm)" value={config.cuffSim.heightMm} onChange={(n) => update((c) => ({ ...c, cuffSim: { ...c.cuffSim!, heightMm: n } }))} />
+              <label className="flex flex-col gap-1 text-xs font-medium text-zinc-500">
+                Color
+                <div className="flex items-center gap-2">
+                  <input type="color" className="h-9 w-14 rounded border border-zinc-300" value={config.cuffSim.color} onChange={(e) => update((c) => ({ ...c, cuffSim: { ...c.cuffSim!, color: e.target.value } }))} />
+                  <input
+                    className="w-24 rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
+                    value={config.cuffSim.color}
+                    onChange={(e) => /^#[0-9a-fA-F]{6}$/.test(e.target.value) && update((c) => ({ ...c, cuffSim: { ...c.cuffSim!, color: e.target.value } }))}
+                    title="Color en hexadecimal (RGB), ej. #1A2B3C"
+                  />
+                </div>
+              </label>
+            </div>
+          )}
+        </Card>
+      )}
       {collarsOk && (
       <Card className="flex flex-col gap-3">
         <label className="flex items-center gap-2 text-sm font-medium text-zinc-900">
@@ -1702,12 +1778,7 @@ function DesignForm({
                     {opt.color && (
                       <input type="color" className="h-7 w-12 rounded border border-zinc-300" value={opt.color} onChange={(e) => setOpt({ color: e.target.value })} />
                     )}
-                    {config.sizeIndicator.enabled && config.sizeIndicator.allPieces !== false && (
-                      <label className="flex items-center gap-1 text-xs text-zinc-600">
-                        <input type="checkbox" checked={!opt.noSizeIndicator} onChange={(e) => setOpt({ noSizeIndicator: !e.target.checked })} />
-                        Talle
-                      </label>
-                    )}
+
                   </>
                 )}
               </div>

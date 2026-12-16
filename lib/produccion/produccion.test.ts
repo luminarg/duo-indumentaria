@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { assemblyTransforms, DEFAULT_ASSEMBLY, shoulderTip, sizeScale } from "./assembly";
 import { approxMeasurer, buildPrintPieces, contrastOn } from "./build";
-import { defaultDesignConfig, elementDefaults } from "./defaults";
+import { defaultDesignConfig, elementDefaults, indicatorDefaultsFor } from "./defaults";
 import { exportRollPdf, splitSegments } from "./exportPdf";
 import { apply, area, areaOutside, bbox, compose, minDistance, offset, pointInPolygon, rectPoly, spanAtY } from "./geometry";
 import { DEFAULT_SETTINGS, nest } from "./nesting";
 import { gridUnit, placeElement, shoulderTop, sizeGroupOf } from "./rules";
 import { sampleMolds } from "./sampleMolds";
-import type { GarmentRequest, PatternPiece, PieceKind } from "./types";
+import { pieceKey } from "./types";
+import type { GarmentRequest, PatternPiece, PieceKind, PlacedElement, PrintPiece } from "./types";
 
 const molds = sampleMolds();
 const piece = (size: string, kind: PatternPiece["kind"]) => molds.find((p) => p.sizeLabel === size && p.kind === kind)!;
@@ -111,6 +112,28 @@ describe("armado para que las rayas coincidan", () => {
   });
 });
 
+// Borde de arriba de un contorno en una x (cruce más alto con la vertical).
+function topAtXTest(poly: PatternPiece["outline"], x: number) {
+  let lo = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j], c = poly[i];
+    if ((a.x - x) * (c.x - x) > 0 || a.x === c.x) continue;
+    lo = Math.min(lo, a.y + ((x - a.x) / (c.x - a.x)) * (c.y - a.y));
+  }
+  return lo;
+}
+
+// Borde de abajo de un contorno en una x (cruce más bajo con la vertical).
+function bottomAt(poly: PatternPiece["outline"], x: number) {
+  let hi = -Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j], c = poly[i];
+    if ((a.x - x) * (c.x - x) > 0 || a.x === c.x) continue;
+    hi = Math.max(hi, a.y + ((x - a.x) / (c.x - a.x)) * (c.y - a.y));
+  }
+  return hi;
+}
+
 describe("nombre, número y etiqueta", () => {
   const garments: GarmentRequest[] = [
     { orderItemId: "a", sizeLabel: "L", name: "Pérez", number: "10", variant: "jugador" },
@@ -135,8 +158,16 @@ describe("nombre, número y etiqueta", () => {
     expect(short.text).toBe("PÉREZ");
   });
 
-  it("talle en la esquina de la base, contra el borde y adentro de la línea, en todas las piezas", () => {
-    for (const kind of ["frente", "espalda", "manga_izq"] as const) {
+  it("talle para costurera: frente y espalda en el rincón de la base; manga en la axila", () => {
+    const manga = prints.find((p) => p.garment.orderItemId === "a" && p.piece.kind === "manga_izq")!;
+    const mt = manga.texts.find((t) => t.kind === "talle")!;
+    const mb = bbox(manga.piece.outline);
+    // La axila: el punto más afuera de la manga (el más ancho), a un costado.
+    const axila = manga.piece.outline.reduce((t, q) => (q.x > t.x ? q : t));
+    expect(Math.abs(mt.center.y - axila.y)).toBeLessThan(25);
+    expect(mb.maxX - (mt.center.x + mt.widthMm / 2)).toBeLessThan(12);
+    expect(areaOutside(rectPoly(mt.center.x, mt.center.y, mt.widthMm, mt.heightMm), manga.piece.outline)).toBeLessThan(0.5);
+    for (const kind of ["frente", "espalda"] as const) {
       const pc = prints.find((p) => p.garment.orderItemId === "a" && p.piece.kind === kind)!;
       const tag = pc.texts.find((t) => t.kind === "talle")!;
       const b = bbox(pc.piece.outline);
@@ -150,19 +181,20 @@ describe("nombre, número y etiqueta", () => {
     }
   });
 
-  it("el indicador de talle tipo escudo va solo en el frente, con la letra encima", () => {
-    // Modo de una sola pieza (apagando "en todas las piezas").
-    const d2 = { ...design, sizeIndicator: { ...design.sizeIndicator, enabled: true, allPieces: false, artPath: "ind.pdf", artAspect: 3.7 } };
+  it("el indicador de talle va en una sola pieza (frente: 25 mm del costado derecho, 60 mm de la base)", () => {
+    const d2 = { ...design, sizeIndicator: { ...design.sizeIndicator, enabled: true, artPath: "ind.pdf", artAspect: 3.7 } };
     const r = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d2, garments: [garments[0]], measure: approxMeasurer });
     const front = r.prints.find((p) => p.piece.kind === "frente")!;
     const back = r.prints.find((p) => p.piece.kind === "espalda")!;
     expect(front.elements.some((e) => e.elementId === "indicador-talle")).toBe(true);
     expect(back.elements.some((e) => e.elementId === "indicador-talle")).toBe(false);
     const el = front.elements.find((e) => e.elementId === "indicador-talle")!;
-    const b = bbox(front.piece.outline);
-    const u = gridUnit(front.piece);
-    expect((b.maxX - el.center.x) / u).toBeCloseTo(0.8, 6); // izquierda de quien usa = derecha del dibujo
-    expect((b.maxY - el.center.y) / u).toBeCloseTo(2.2, 6);
+    // 25 mm del borde derecho (a la altura del arte) y 60 mm de la base (a lo ancho del arte).
+    const ys = [el.center.y - el.heightMm / 2, el.center.y, el.center.y + el.heightMm / 2];
+    const right = Math.min(...ys.map((y) => spanAtY(front.piece.outline, y)![1]));
+    expect(right - (el.center.x + el.widthMm / 2)).toBeCloseTo(25, 1);
+    const bottom = Math.min(...[el.center.x - el.widthMm / 2, el.center.x, el.center.x + el.widthMm / 2].map((x) => bottomAt(front.piece.outline, x)));
+    expect(bottom - (el.center.y + el.heightMm / 2)).toBeCloseTo(60, 1);
     expect(front.texts.filter((t) => t.kind === "talle").length).toBe(2); // esquina + indicador
   });
 
@@ -198,23 +230,27 @@ describe("valores por defecto del taller", () => {
     expect(elementDefaults("Escudo", "remera")).toMatchObject({ pieceKind: "frente", side: "izquierda", fromSideUnits: 3, fromShoulderTopUnits: 4.2 });
     expect(elementDefaults("Marca", "remera")).toMatchObject({ side: "izquierda", fromSideUnits: 3 });
     expect(elementDefaults("duo", "remera")).toMatchObject({ pieceKind: "frente", side: "derecha", fromSideUnits: 2.1, fromShoulderTopUnits: 1.8 });
-    expect(elementDefaults("Escudo", "short")).toMatchObject({ pieceKind: "pierna_der", side: "derecha", fromSideUnits: 3.5, fromBaseUnits: 2.5 });
-    expect(elementDefaults("Duo", "short")).toMatchObject({ pieceKind: "pierna_izq", side: "izquierda", fromSideUnits: 3.5, fromBaseUnits: 2.5 });
-    expect(elementDefaults("Sponsor", "short", 1)).toMatchObject({ pieceKind: "pierna_izq" }); // segundo elemento: la otra pierna
+    // Short (taller, dic 2026).
+    expect(elementDefaults("Escudo", "short")).toMatchObject({ pieceKind: "pierna_der", fromSideUnits: 3.4, fromBaseUnits: 2.6 });
+    expect(elementDefaults("Duo", "short")).toMatchObject({ pieceKind: "pierna_der", fromSideUnits: 3.4, fromBaseUnits: 2.2 });
+    // Sponsor en la remera: frente, centrado, 7 unidades del hombro.
+    expect(elementDefaults("Sponsor", "remera", 2)).toMatchObject({ pieceKind: "frente", side: "centro", fromShoulderTopUnits: 7 });
   });
 
-  it("número del short: pierna izquierda, del otro lado del escudo y arriba de la marca", () => {
+  it("número: en el short pierna izquierda a 3,4 del costado y 2,7 de la base; en el frente de la remera centrado a 5,7 del hombro", () => {
     const n = defaultDesignConfig("short").number;
     expect(n.pieceKinds).toEqual(["pierna_izq"]);
-    expect(n).toMatchObject({ shortSide: "delantero", shortFromSideUnits: 3.5 });
-    expect(n.shortFromBaseUnits!).toBeGreaterThan(elementDefaults("Duo", "short").fromBaseUnits!);
+    expect(n).toMatchObject({ shortSide: "delantero", shortFromSideUnits: 3.4, shortFromBaseUnits: 2.7 });
+    expect(defaultDesignConfig("remera").number).toMatchObject({ frontSide: "centro", frontFromShoulderTopUnits: 5.7 });
   });
 
   it("indicador de talle de remera y de short", () => {
     const r = defaultDesignConfig("remera").sizeIndicator;
-    expect(r).toMatchObject({ side: "izquierda", fromSideUnits: 0.8, fromBaseUnits: 2.2, widthMm: 22, textX: 0.7, textY: 0.2, textRotation: 90, textAlign: "centro", textHeightMm: 6 });
+    expect(r).toMatchObject({ target: "frente", posX: { from: "derecha", mm: 25 }, posY: { from: "abajo", mm: 60 }, widthMm: 22, textX: 0.7, textY: 0.2, textRotation: 90, textAlign: "centro", textHeightMm: 6 });
     const sh = defaultDesignConfig("short").sizeIndicator;
-    expect(sh).toMatchObject({ shortKind: "pierna_izq", shortAlongWaistUnits: 1, shortBelowWaistUnits: 0.4, widthMm: 76, textX: 0.3, textY: 0.74, textRotation: 180, textAlign: "centro", textHeightMm: 6 });
+    expect(sh).toMatchObject({ target: "pierna_der", waistAlongMm: 15, waistBelowMm: 15, widthMm: 76, textX: 0.3, textY: 0.74, textRotation: 180, textAlign: "centro", textHeightMm: 6 });
+    expect(indicatorDefaultsFor("espalda")).toMatchObject({ posX: { from: "centro" }, posY: { from: "arriba", mm: 8 } });
+    expect(indicatorDefaultsFor("otra:cuello alto")).toMatchObject({ posX: { from: "centro" }, posY: { from: "abajo", mm: 10 } });
   });
 });
 
@@ -642,6 +678,7 @@ describe("talle en el ruedo", () => {
     const pieces = molds.map((m) => (m === t0 ? rotated : m));
     const design = defaultDesignConfig();
     design.baseSizeLabel = "M";
+    design.sizeTag.sleeveAt = "puno"; // en la manga, en el puño (la opción de antes)
     const garments: GarmentRequest[] = ["M", "L"].map((s) => ({ orderItemId: s, sizeLabel: s, variant: "jugador" }));
     const { prints } = buildPrintPieces({ pieces, assembly: DEFAULT_ASSEMBLY, design, garments, measure: approxMeasurer });
     for (const p of prints) {
@@ -1154,33 +1191,56 @@ describe("campera: frente en dos mitades, indicador en todas las piezas, piezas 
     expect(warnings.some((w) => /cierre/.test(w.message))).toBe(true);
   });
 
-  it("indicador en todas las piezas: frentes abajo al centro, espalda abajo a la derecha, mangas en la axila", () => {
+  it("indicador en una pieza elegida: espalda al centro a 8 mm de arriba; cuello de campera al centro a 10 mm de la base", () => {
+    for (const [key, check] of [
+      ["espalda", (p: PrintPiece, el: PlacedElement) => {
+        const b = bbox(p.piece.outline);
+        expect(Math.abs(el.center.x - (b.minX + b.maxX) / 2)).toBeLessThan(1);
+        // 8 mm debajo del borde de arriba (el escote de atrás) a lo ancho del arte.
+        const xs = [el.center.x - el.widthMm / 2, el.center.x, el.center.x + el.widthMm / 2];
+        const top = Math.max(...xs.map((x) => topAtXTest(p.piece.outline, x)));
+        expect(el.center.y - el.heightMm / 2 - top).toBeCloseTo(8, 1);
+      }],
+      ["otra:cintura", (p: PrintPiece, el: PlacedElement) => {
+        const b = bbox(p.piece.outline);
+        expect(b.maxY - (el.center.y + el.heightMm / 2)).toBeCloseTo(10, 1);
+      }],
+    ] as const) {
+      const d = structuredClone(design);
+      d.sizeIndicator = { ...d.sizeIndicator, enabled: true, artPath: "ind.pdf", widthMm: 20, artAspect: 1, ...indicatorDefaultsFor(key) };
+      const { prints } = buildPrintPieces({ pieces: campera("L"), assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
+      const withInd = prints.filter((p) => p.elements.some((e) => e.elementId === "indicador-talle"));
+      expect(withInd.length, key).toBe(1);
+      expect(pieceKey(withInd[0].piece)).toBe(key);
+      check(withInd[0], withInd[0].elements.find((e) => e.elementId === "indicador-talle")!);
+    }
+  });
+
+  it("indicador en la pierna: esquina alta de la cintura, a 15 mm de la cintura y del tiro", () => {
+    const leg = { id: "pd", modelId: "m", sizeLabel: "L", kind: "pierna_der" as const, outline: [{ x: 0, y: 40 }, { x: 400, y: 0 }, { x: 420, y: 480 }, { x: 0, y: 480 }] };
     const d = structuredClone(design);
-    d.sizeIndicator = { ...d.sizeIndicator, enabled: true, widthMm: 20, artAspect: 1.2, artPath: null, belowArmpitMm: 8 };
-    delete d.sizeIndicator.allPieces; // siempre en todas las piezas, salvo que se apague
-    const { prints } = buildPrintPieces({ pieces: campera("L"), assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
-    for (const p of prints) {
-      expect(p.boxes.length, `${p.piece.kind} ${p.piece.name ?? ""}`).toBe(1);
-      const bx = p.boxes[0];
-      expect(areaOutside(rectPoly(bx.center.x, bx.center.y, bx.widthMm, bx.heightMm), p.piece.outline)).toBeLessThan(0.5);
-    }
-    for (const kind of ["frente_izq", "frente_der"]) {
-      const pr = prints.find((p) => p.piece.kind === kind)!;
-      const b = bbox(pr.piece.outline);
-      expect(Math.abs(pr.boxes[0].center.x - (b.minX + b.maxX) / 2)).toBeLessThan(0.15 * (b.maxX - b.minX));
-      expect(pr.boxes[0].center.y).toBeGreaterThan(b.maxY - 60);
-    }
-    const esp = prints.find((p) => p.piece.kind === "espalda")!;
-    const be = bbox(esp.piece.outline);
-    expect(esp.boxes[0].center.x).toBeGreaterThan(be.minX + 0.7 * (be.maxX - be.minX));
-    expect(esp.boxes[0].center.y).toBeGreaterThan(be.maxY - 60);
-    // Manga: arriba (en la sisa), contra un costado.
-    const manga = prints.find((p) => p.piece.kind === "manga_izq")!;
-    const bm = bbox(manga.piece.outline);
-    expect(manga.boxes[0].center.y).toBeLessThan(bm.minY + 0.6 * (bm.maxY - bm.minY));
-    // Cintura: abajo.
-    const cin = prints.find((p) => p.piece.name === "Cintura")!;
-    expect(cin.boxes[0].center.y).toBeGreaterThan(70);
+    d.sizeIndicator = { ...d.sizeIndicator, enabled: true, artPath: "ind.pdf", widthMm: 60, artAspect: 0.3, ...indicatorDefaultsFor("pierna_der") };
+    const { prints } = buildPrintPieces({ pieces: [leg], assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
+    const el = prints[0].elements.find((e) => e.elementId === "indicador-talle")!;
+    // Gira con la cintura (la línea de (400,0) a (0,40)).
+    expect(Math.abs(el.rotation ?? 0)).toBeGreaterThan(4);
+    // Distancia del centro a la línea de la cintura = 15 + mitad del alto.
+    const dist = Math.abs((40 - 0) * el.center.x + (400 - 0) * el.center.y - 400 * 40) / Math.hypot(40, 400);
+    expect(dist).toBeCloseTo(15 + el.heightMm / 2, 0);
+  });
+
+  it("simulador de puño: franja de 40 mm en la base de las mangas", () => {
+    const d = structuredClone(design);
+    d.sizeIndicator = { ...d.sizeIndicator, enabled: false };
+    d.cuffSim = { enabled: true, heightMm: 40, color: "#aa0000" };
+    const { prints } = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer });
+    const m = prints.find((p) => p.piece.kind === "manga_izq")!;
+    expect(m.fills?.length).toBe(1);
+    const fb = bbox(m.fills![0].poly), b = bbox(m.piece.outline);
+    expect(fb.maxY).toBeCloseTo(b.maxY, 1);
+    expect(fb.maxY - fb.minY).toBeCloseTo(40, 1);
+    expect(m.fills![0].color).toBe("#aa0000");
+    expect(prints.find((p) => p.piece.kind === "frente")!.fills ?? []).toEqual([]);
   });
 
   it("nombre adelante: elemento de texto con el nombre de adelante de cada prenda", () => {

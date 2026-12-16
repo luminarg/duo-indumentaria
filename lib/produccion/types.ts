@@ -190,7 +190,10 @@ export type NameRule = {
  */
 export type SizeTagRule = {
   enabled: boolean;
+  /** Frente (también cada mitad de campera), espalda: rincón inferior. Mangas: ver sleeveAt. */
   pieceKinds: PieceKind[];
+  /** En la manga: en el punto de la axila (lo más afuera, a un costado) o en el puño. Por defecto, axila. */
+  sleeveAt?: "axila" | "puno";
   /** Esquina de la base (lado del dibujo, visto desde afuera). */
   corner: "derecha" | "izquierda" | "centro";
   /** Separación entre el texto y la línea de la pieza. */
@@ -245,14 +248,23 @@ export type SizeIndicatorRule = {
   shortAlongWaistUnits?: number;
   /** Desde la línea de la cintura hacia abajo. */
   shortBelowWaistUnits?: number;
-  /**
-   * En todas las piezas (campera, buzo: para juntarlas después del corte).
-   * Cuerpo y mangas abajo de la axila, contra la costura; cintura, puños y el
-   * resto abajo contra un costado. Reemplaza la ubicación de pieceKind.
-   */
+  /** Ya no se usa (dic 2026): el indicador va en una sola pieza, a elección. */
   allPieces?: boolean;
-  /** Distancia de la axila hacia abajo (mm), en cuerpo y mangas. */
   belowArmpitMm?: number;
+  /**
+   * Pieza donde va (pieceKey: "frente", "espalda", "otra:cuello alto",
+   * "pierna_der"…). Si está, manda sobre pieceKind/shortKind y la posición se
+   * mide en mm (posX/posY, o la cintura en las piernas).
+   */
+  target?: string | null;
+  /** Horizontal: mm desde el borde izquierdo o derecho del dibujo, o centrado. */
+  posX?: { from: "izquierda" | "derecha" | "centro"; mm: number };
+  /** Vertical: mm desde el borde de arriba o de abajo (en esa altura de la pieza). */
+  posY?: { from: "arriba" | "abajo"; mm: number };
+  /** Piernas: desde la esquina alta de la cintura (tiro), a lo largo de la cintura (mm). */
+  waistAlongMm?: number;
+  /** Piernas: hacia abajo desde la línea de la cintura, en paralelo (mm). */
+  waistBelowMm?: number;
   /** Color del recuadro cuando no hay arte (vacío = contraste con el fondo). */
   boxColor?: string | null;
 };
@@ -356,6 +368,12 @@ export type DesignConfig = {
    * o imprimirla de un color liso en vez del arte (cintura, puños).
    */
   pieceOptions?: Record<string, PieceOption>;
+  /**
+   * Simulador de puño (remera y short): franja de color en la base de las
+   * mangas (o de las piernas del short), de `heightMm` desde la base, a todo
+   * el ancho de la pieza.
+   */
+  cuffSim?: { enabled: boolean; heightMm: number; color: string };
 };
 
 export type PieceOption = { skip?: boolean; color?: string | null; /** Sin indicador de talle en esta pieza. */ noSizeIndicator?: boolean };
@@ -453,6 +471,8 @@ export type PrintPiece = {
   texts: PlacedText[];
   /** Indicador de talle: arte subido o cuadrado con borde. */
   boxes: { center: Pt; widthMm: number; heightMm: number; strokeMm: number; color: string; artPath?: string | null }[];
+  /** Zonas de color liso sobre el arte (simulador de puño). */
+  fills?: { poly: Poly; color: string }[];
   warnings: Warning[];
 };
 

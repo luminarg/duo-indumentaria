@@ -1,5 +1,5 @@
 import { DEFAULT_ASSEMBLY } from "./assembly";
-import { defaultDesignConfig, type GarmentKind } from "./defaults";
+import { defaultDesignConfig, indicatorDefaultsFor, type GarmentKind } from "./defaults";
 import type { AssemblyRule, DesignConfig, GarmentRequest, PatternPiece, PieceKind } from "./types";
 
 // Conversión entre filas de Supabase y los tipos del motor.
@@ -66,7 +66,15 @@ export function normalizeConfig(raw: unknown, baseSizeLabel?: string, kind: Garm
       // Diseños guardados con la versión vieja (3 × 7 cm) pasan a la regla nueva.
       ...(c.sizeTag && !("corner" in c.sizeTag) ? { corner: d.sizeTag.corner, marginMm: d.sizeTag.marginMm, heightMm: d.sizeTag.heightMm } : {}),
     }),
-    sizeIndicator: { ...d.sizeIndicator, ...(c.sizeIndicator ?? {}) },
+    sizeIndicator: {
+      ...d.sizeIndicator,
+      ...(c.sizeIndicator ?? {}),
+      // Diseños de antes (posición en unidades, o "en todas las piezas"): pasan
+      // a una sola pieza con la ubicación sugerida en mm (taller, dic 2026).
+      ...(c.sizeIndicator && !c.sizeIndicator.target
+        ? indicatorDefaultsFor(kind === "short" ? (c.sizeIndicator.shortKind ?? "pierna_der") : (c.sizeIndicator.pieceKind ?? "frente"))
+        : {}),
+    },
     collars: { ...d.collars, ...(c.collars ?? {}) },
     elements: c.elements ?? d.elements,
   };
