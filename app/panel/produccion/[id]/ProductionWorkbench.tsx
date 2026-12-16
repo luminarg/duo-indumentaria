@@ -10,7 +10,7 @@ import { approxMeasurer, buildPrintPieces, type TextMeasurer } from "@/lib/produ
 import { assemblyFromRows, garmentsFromItems, normalizeConfig, pieceFromRow, type AssemblyRow, type OrderItemRow, type PatternPieceRow } from "@/lib/produccion/db";
 import { capHeightRatio, exportMockupPdf, exportPiecePages, exportRollPdf, pdfMeasurer } from "@/lib/produccion/exportPdf";
 import { cssFamilyFor, usedFonts, type FontEntry } from "@/lib/produccion/fonts";
-import { addCollarPanel, collarStripCount } from "@/lib/produccion/collars";
+import { addCollarPanel, collarStripCount, collarsApply } from "@/lib/produccion/collars";
 import { groupIntoRolls } from "@/lib/produccion/rolls";
 import { sizeSheets } from "@/lib/produccion/sizeSheets";
 import { BUILTIN_TEMPLATES, canvasForPieces, renderTemplate, templateDefaults, type CanvasInfo, type CustomTemplate } from "@/lib/produccion/templates";
@@ -47,6 +47,8 @@ import { RollEditor } from "../RollEditor";
 import { validateLayout } from "@/lib/produccion/rollEdit";
 
 const SAMPLE = "prueba";
+/** Sección de mockup en producción: oculta (pedido del taller, dic 2026). */
+const SHOW_MOCKUP = false;
 /** Clave del fondo generado por plantilla (no es un archivo en Storage). */
 const TEMPLATE_KEY = "plantilla:generada";
 const ADULT_ORDER = ["XXS", "XS", "S", "M", "L", "XL", "2XL", "XXL", "3XL", "XXXL", "4XL", "5XL"];
@@ -533,7 +535,8 @@ export function ProductionWorkbench(props: {
       if (!build.prints.length) throw new Error("No hay piezas para armar: revisá talles y moldes.");
       if (!(panoM >= 1)) throw new Error("El largo del paño tiene que ser de al menos 1 m.");
       const roll = nest([...build.prints, ...extra.prints], { ...rollSettings, maxSegmentLengthMm: panoM * 1000 });
-      setLayout(addCollarPanel(roll, config.collars, garments.length, designConfig.background.color));
+      // Campera, buzo y pantalón no llevan tiras de cuello.
+      setLayout(collarsApply(pieces) ? addCollarPanel(roll, config.collars, garments.length, designConfig.background.color) : roll);
     });
 
   async function makePdfBytes(l: RollLayout, sheetMode = true) {
@@ -836,7 +839,7 @@ export function ProductionWorkbench(props: {
       )}
 
       <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
+        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} collarsOk={collarsApply(pieces)} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
           pieceKinds={[...new Map(pieces.map((p) => [pieceKey(p), { key: pieceKey(p), label: pieceLabel(p) }])).values()]}
           template={{ canvas, custom: customTemplates, onUpload: onTemplateUpload, onDelete: onTemplateDelete }} />
 
@@ -901,6 +904,8 @@ export function ProductionWorkbench(props: {
             )}
           </Card>
 
+          {/* Mockup: el taller lo pidió fuera de producción (dic 2026). El código queda por si vuelve. */}
+          {SHOW_MOCKUP && (
           <Card className="flex flex-col gap-3">
             <div className="flex flex-wrap items-end gap-3">
               <h2 className="mr-auto text-sm font-medium text-zinc-900">Mockup (frente y espalda)</h2>
@@ -956,6 +961,7 @@ export function ProductionWorkbench(props: {
               </div>
             )}
           </Card>
+          )}
 
           <FreePieces prints={build.prints} usableWidthMm={fabricMm - 2 * DEFAULT_SETTINGS.edgeMarginMm} onChange={(x) => { setExtra(x); setLayout(null); }} />
 
@@ -1178,6 +1184,7 @@ function DesignForm({
   hasLegs,
   garmentKind,
   pieceKinds = [],
+  collarsOk = true,
 }: {
   config: DesignConfig;
   update: (fn: (c: DesignConfig) => DesignConfig) => void;
@@ -1192,6 +1199,7 @@ function DesignForm({
   hasLegs: boolean;
   garmentKind: GarmentKind;
   pieceKinds?: { key: string; label: string }[];
+  collarsOk?: boolean;
   template: { canvas: CanvasInfo; custom: CustomTemplate[]; onUpload: (f: File, name: string) => void; onDelete: (id: string) => void };
 }) {
   const fontSelect = (label: string, value: string | undefined, set: (font: string) => void) => (
@@ -1218,6 +1226,32 @@ function DesignForm({
     update((c) => ({
       ...c,
       elements: [...c.elements, { id, label, ...elementDefaults(label, garmentKind, i), widthMm: { adulto: i === 0 ? 90 : 60, nino: i === 0 ? 70 : 50 }, aspect: 1, filePath: null }],
+    }));
+  };
+
+  // Nombre al frente (opcional): el de adelante si el pedido lo trae distinto,
+  // si no el mismo de atrás. Por defecto en el pecho, del lado derecho de quien la usa.
+  const addFrontName = () => {
+    const id = crypto.randomUUID();
+    update((c) => ({
+      ...c,
+      elements: [
+        ...c.elements,
+        {
+          id,
+          label: "Nombre al frente",
+          pieceKind: "frente",
+          side: "derecha",
+          fromSideUnits: 3,
+          fromShoulderTopUnits: 2.6,
+          widthMm: { adulto: 90, nino: 70 },
+          aspect: 0.3,
+          filePath: null,
+          content: "nombre",
+          style: { ...c.name.style },
+          textHeightMm: { adulto: 20, nino: 15 },
+        },
+      ],
     }));
   };
 
@@ -1313,9 +1347,16 @@ function DesignForm({
       <Card className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-medium text-zinc-900">Escudo y elementos</h2>
-          <Button size="sm" variant="ghost" onClick={addElement}>
-            + Agregar elemento
-          </Button>
+          <div className="flex gap-1">
+            {!config.elements.some((e) => e.content === "nombre") && (
+              <Button size="sm" variant="ghost" onClick={addFrontName}>
+                + Nombre al frente
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={addElement}>
+              + Agregar elemento
+            </Button>
+          </div>
         </div>
         {config.elements.map((el, i) => (
           <div key={el.id} className="flex flex-col gap-2 rounded-md border border-zinc-200 p-3">
@@ -1377,7 +1418,7 @@ function DesignForm({
               )}
             </div>
             {el.content === "nombre" ? (
-              <p className="text-xs text-zinc-500">Usa el «nombre adelante» de cada prenda del pedido. Si una prenda no lo tiene, no se imprime nada. Si no entra en el ancho, se achica.</p>
+              <p className="text-xs text-zinc-500">Si el pedido trae «nombre distinto al frente», va ese; si no, el mismo nombre de atrás. Si no entra en el ancho, se achica.</p>
             ) : (
               <label className="text-xs font-medium text-zinc-500">
                 PDF del arte {el.filePath ? "(cargado)" : ""}
@@ -1601,6 +1642,7 @@ function DesignForm({
           </div>
         )}
       </Card>
+      {collarsOk && (
       <Card className="flex flex-col gap-3">
         <label className="flex items-center gap-2 text-sm font-medium text-zinc-900">
           <input type="checkbox" checked={config.collars.enabled} onChange={(e) => update((c) => ({ ...c, collars: { ...c.collars, enabled: e.target.checked } }))} />
@@ -1632,13 +1674,14 @@ function DesignForm({
           </div>
         )}
       </Card>
+      )}
       {pieceKinds.length > 0 && (
         <Card className="flex flex-col gap-2">
           <p className="text-sm font-medium text-zinc-900">Piezas de esta prenda</p>
           <p className="text-xs text-zinc-500">Destildá las que no van en este trabajo (no entran al rollo). «Color liso» imprime la pieza de un color en vez del arte.</p>
           {pieceKinds.map((pk) => {
             const opt = config.pieceOptions?.[pk.key] ?? {};
-            const setOpt = (patch: { skip?: boolean; color?: string | null }) =>
+            const setOpt = (patch: { skip?: boolean; color?: string | null; noSizeIndicator?: boolean }) =>
               update((c) => ({ ...c, pieceOptions: { ...(c.pieceOptions ?? {}), [pk.key]: { ...(c.pieceOptions?.[pk.key] ?? {}), ...patch } } }));
             return (
               <div key={pk.key} className="flex flex-wrap items-center gap-2 text-sm">
@@ -1658,6 +1701,12 @@ function DesignForm({
                     </select>
                     {opt.color && (
                       <input type="color" className="h-7 w-12 rounded border border-zinc-300" value={opt.color} onChange={(e) => setOpt({ color: e.target.value })} />
+                    )}
+                    {config.sizeIndicator.enabled && config.sizeIndicator.allPieces !== false && (
+                      <label className="flex items-center gap-1 text-xs text-zinc-600">
+                        <input type="checkbox" checked={!opt.noSizeIndicator} onChange={(e) => setOpt({ noSizeIndicator: !e.target.checked })} />
+                        Talle
+                      </label>
                     )}
                   </>
                 )}

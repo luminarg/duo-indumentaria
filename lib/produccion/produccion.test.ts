@@ -1197,9 +1197,9 @@ describe("campera: frente en dos mitades, indicador en todas las piezas, piezas 
     // Derecha de quien la usa = izquierda del dibujo.
     const b = bbox(fa.piece.outline);
     expect(t.center.x).toBeLessThan((b.minX + b.maxX) / 2);
-    // Sin nombre adelante: no va nada (no usa el de atrás).
+    // Sin nombre distinto adelante: va el mismo de atrás.
     const fb = prints.find((p) => p.piece.kind === "frente" && p.garment.orderItemId === "b")!;
-    expect(fb.texts.some((x) => x.kind === "nombre")).toBe(false);
+    expect(fb.texts.find((x) => x.kind === "nombre")?.text).toBe("SIN ADELANTE");
   });
 
   it("piezas que no se usan en este trabajo y color liso", () => {
@@ -1211,5 +1211,23 @@ describe("campera: frente en dos mitades, indicador en todas las piezas, piezas 
     expect(cin.bgColor).toBe("#112233");
     expect(cin.bgFile).toBeNull();
     expect(cin.backgroundClip).toEqual([]);
+  });
+});
+
+describe("tiras de cuello e indicador por pieza", async () => {
+  const { collarsApply } = await import("./collars");
+  it("solo la remera lleva tiras de cuello", () => {
+    expect(collarsApply(molds.filter((m) => m.sizeLabel === "L"))).toBe(true);
+    expect(collarsApply([...molds.filter((m) => m.sizeLabel === "L"), { kind: "frente_izq", outline: rectPoly(0, 0, 300, 600) }])).toBe(false);
+    expect(collarsApply([{ kind: "pierna_izq", outline: rectPoly(0, 0, 300, 400) }])).toBe(false);
+    expect(collarsApply([{ kind: "manga_izq", outline: rectPoly(0, 0, 440, 590) }])).toBe(false); // manga larga (buzo)
+  });
+  it("se puede sacar el talle de una pieza", () => {
+    const d = structuredClone(design);
+    d.sizeIndicator = { ...d.sizeIndicator, enabled: true, artPath: null, widthMm: 20, artAspect: 1 };
+    d.pieceOptions = { espalda: { noSizeIndicator: true } };
+    const { prints } = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: [{ orderItemId: "a", sizeLabel: "L", variant: "jugador" } as GarmentRequest], measure: approxMeasurer });
+    expect(prints.find((p) => p.piece.kind === "espalda")!.boxes.length).toBe(0);
+    expect(prints.find((p) => p.piece.kind === "frente")!.boxes.length).toBe(1);
   });
 });

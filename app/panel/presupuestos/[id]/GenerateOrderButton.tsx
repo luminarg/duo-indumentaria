@@ -129,7 +129,7 @@ export function GenerateOrderButton({ quoteId, items, articleTypes }: { quoteId:
                     checked={d.requiresFrontName}
                     onChange={(e) => update(d.itemId, { requiresFrontName: e.target.checked })}
                   />
-                  Lleva nombre adelante
+                  Nombre distinto al frente
                 </label>
               </div>
               <p className="mt-1.5 text-[11px] text-zinc-400">

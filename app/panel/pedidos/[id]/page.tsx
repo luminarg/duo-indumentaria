@@ -84,6 +84,11 @@ export default async function OrderDetailPage({
                 Descargar informe
               </Button>
             </a>
+            <a href={`/api/pedidos/${order.id}/excel`}>
+              <Button type="button" variant="secondary">
+                Descargar Excel
+              </Button>
+            </a>
             <DeleteOrderButton orderId={order.id} orderNumber={order.order_number} />
           </div>
         }

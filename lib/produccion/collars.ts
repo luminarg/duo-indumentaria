@@ -63,3 +63,20 @@ export function appendCollarStrips(layout: RollLayout, strips: number, rule: Col
   }
   return { ...layout, segments, lengthMm: y };
 }
+
+/**
+ * Las tiras de cuello sublimadas son de remera. Campera (frente partido),
+ * buzo (manga larga) y pantalón/short (piernas) no las llevan: el cuello, si
+ * tiene, es una pieza del molde.
+ */
+export function collarsApply(pieces: { kind: string; outline: { x: number; y: number }[] }[]): boolean {
+  for (const p of pieces) {
+    if (p.kind === "pierna_izq" || p.kind === "pierna_der" || p.kind === "frente_izq" || p.kind === "frente_der") return false;
+    if (p.kind === "manga_izq" || p.kind === "manga_der") {
+      const xs = p.outline.map((q) => q.x), ys = p.outline.map((q) => q.y);
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      if (h > 1.05 * w) return false; // manga larga
+    }
+  }
+  return true;
+}

@@ -358,7 +358,7 @@ export type DesignConfig = {
   pieceOptions?: Record<string, PieceOption>;
 };
 
-export type PieceOption = { skip?: boolean; color?: string | null };
+export type PieceOption = { skip?: boolean; color?: string | null; /** Sin indicador de talle en esta pieza. */ noSizeIndicator?: boolean };
 
 export type ProductionSettings = {
   rollWidthMm: number; // 1550

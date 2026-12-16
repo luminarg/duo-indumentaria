@@ -157,7 +157,7 @@ function RequirementRow({
             checked={requiresFrontName}
             onChange={(e) => setRequiresFrontName(e.target.checked)}
           />
-          Lleva nombre adelante
+          Nombre distinto al frente
         </label>
       </div>
       {error && <div className="mt-1 text-xs text-red-600">{error}</div>}
@@ -357,7 +357,7 @@ export function OrderRequirementsManager({
               checked={askFrontName}
               onChange={(e) => setAskFrontName(e.target.checked)}
             />
-            Lleva nombre adelante
+            Nombre distinto al frente
           </label>
         </div>
         <p className="mt-2 text-xs text-zinc-500">

@@ -419,7 +419,8 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         const pl = placeElement(piece, el);
         if (el.content === "nombre") {
           // Nombre adelante: texto en el lugar del elemento, del ancho del elemento como máximo.
-          const txt = g.frontName?.trim();
+          // Nombre distinto al frente si lo cargaron; si no, el mismo de atrás.
+          const txt = g.frontName?.trim() || g.name?.trim();
           if (!txt) continue;
           const style = el.style ?? design.name.style;
           const h = el.textHeightMm?.[group] ?? 22;
@@ -556,7 +557,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
 
       // Indicador de talle en todas las piezas (campera, buzo).
       const indAll = design.sizeIndicator;
-      if (indAll?.enabled && indAll.allPieces !== false && !isLeg(piece.kind)) {
+      if (indAll?.enabled && indAll.allPieces !== false && !isLeg(piece.kind) && !opt?.noSizeIndicator) {
         const w = indAll.widthMm, h = w * (indAll.artAspect || 1);
         let side: "min" | "max";
         if (isHalfFront(piece.kind)) side = halfFrontCenterSide(piece) === "min" ? "max" : "min"; // el costado, no el cierre

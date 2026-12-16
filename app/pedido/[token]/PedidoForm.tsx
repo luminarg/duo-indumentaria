@@ -183,8 +183,8 @@ function IndividualRequirementFields({
           {req.requiresFrontName && (
             <input
               className="rounded-md border border-zinc-300 px-2 py-1.5 text-sm"
-              placeholder="Nombre adel."
-              title="Nombre adelante"
+              placeholder="Nombre adel. (si es otro)"
+              title="Nombre adelante, solo si es distinto al de atrás"
               value={row.individualFrontName ?? ""}
               onChange={(e) => update(index, { individualFrontName: e.target.value })}
             />

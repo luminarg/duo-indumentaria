@@ -9,7 +9,7 @@ import { Input, Select } from "../../../components/ui/Input";
 import { assemblyFromRows, normalizeConfig, pieceFromRow, type AssemblyRow, type OrderItemRow, type PatternPieceRow } from "@/lib/produccion/db";
 import { buildContext, contextGarments, designFiles, type ContextBuild } from "@/lib/produccion/contextBuild";
 import { ctxKey, findDesign, itemGroup, orderContexts, type GroupKey } from "@/lib/produccion/contexts";
-import { addCollarPanel } from "@/lib/produccion/collars";
+import { addCollarPanel, collarsApply } from "@/lib/produccion/collars";
 import { exportRollPdf, pdfMeasurer } from "@/lib/produccion/exportPdf";
 import { nest, DEFAULT_SETTINGS, usedWidthMm } from "@/lib/produccion/nesting";
 import { useFabricWidth } from "../useFabricWidth";
@@ -184,7 +184,7 @@ export function CombinedRoll({
         [...out.flatMap((o) => o.build.prints), ...extra.prints],
         { ...DEFAULT_SETTINGS, rollWidthMm: fabricMm, maxSegmentLengthMm: panoM * 1000 }
       );
-      for (const o of out) L = addCollarPanel(L, o.build.design.collars, o.build.garments.length, o.build.design.background.color);
+      for (const o of out) if (collarsApply(o.build.prints.map((p) => p.piece))) L = addCollarPanel(L, o.build.design.collars, o.build.garments.length, o.build.design.background.color);
       setBuilds(out);
       setLastBuilds(out.flatMap((o) => o.build.prints));
       setMeasureFonts(fontBytes);
