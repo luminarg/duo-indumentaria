@@ -232,8 +232,8 @@ describe("valores por defecto del taller", () => {
     expect(elementDefaults("Marca", "remera")).toMatchObject({ side: "izquierda", fromSideUnits: 3 });
     expect(elementDefaults("duo", "remera")).toMatchObject({ pieceKind: "frente", side: "derecha", fromSideUnits: 2.1, fromShoulderTopUnits: 1.8 });
     // Short (taller, dic 2026).
-    expect(elementDefaults("Escudo", "short")).toMatchObject({ pieceKind: "pierna_der", fromSideUnits: 3.4, fromBaseUnits: 2.6 });
-    expect(elementDefaults("Duo", "short")).toMatchObject({ pieceKind: "pierna_izq", legSide: "delantero", fromSideUnits: 3.4, fromBaseUnits: 2.2 });
+    expect(elementDefaults("Escudo", "short")).toMatchObject({ pieceKind: "pierna_der", legSide: "delantero", fromSideUnits: 3.4, fromBaseUnits: 2.7, widthMm: { adulto: 80, nino: 70 } });
+    expect(elementDefaults("Duo", "short")).toMatchObject({ pieceKind: "pierna_izq", legSide: "delantero", fromSideUnits: 3.4, fromBaseUnits: 2, widthMm: { adulto: 65, nino: 60 } });
     // Sponsor en la remera: frente, centrado, 7 unidades del hombro.
     expect(elementDefaults("Sponsor", "remera", 2)).toMatchObject({ pieceKind: "frente", side: "centro", fromShoulderTopUnits: 7 });
   });
@@ -241,7 +241,7 @@ describe("valores por defecto del taller", () => {
   it("número: en el short pierna izquierda a 3,4 del costado y 2,7 de la base; en el frente de la remera centrado a 5,7 del hombro", () => {
     const n = defaultDesignConfig("short").number;
     expect(n.pieceKinds).toEqual(["pierna_izq"]);
-    expect(n).toMatchObject({ shortSide: "delantero", shortFromSideUnits: 3.4, shortFromBaseUnits: 2.7 });
+    expect(n).toMatchObject({ shortSide: "delantero", shortFromSideUnits: 3.4, shortFromBaseUnits: 3.1, shortHeightMm: { adulto: 90, nino: 75 } });
     expect(defaultDesignConfig("remera").number).toMatchObject({ frontSide: "centro", frontFromShoulderTopUnits: 5.7 });
   });
 

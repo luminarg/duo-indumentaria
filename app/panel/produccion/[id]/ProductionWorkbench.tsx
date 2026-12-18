@@ -1212,7 +1212,7 @@ function DesignForm({
   const [autoEls, setAutoEls] = useState<Set<string>>(new Set());
   const setEl = (i: number, patch: Partial<AnchoredElement>) => {
     const el = config.elements[i];
-    const positional = ["pieceKind", "side", "legSide", "fromSideUnits", "fromShoulderTopUnits", "fromBaseUnits"].some((k) => k in patch);
+    const positional = ["pieceKind", "side", "legSide", "fromSideUnits", "fromShoulderTopUnits", "fromBaseUnits", "widthMm"].some((k) => k in patch);
     // Al pasar a una pierna se mide desde el costado delantero (lo que muestra el selector).
     if (patch.pieceKind && isLeg(patch.pieceKind) && !el.legSide && !patch.legSide) patch = { ...patch, legSide: el.side === "centro" ? "centro" : "delantero" };
     if (positional && autoEls.has(el.id)) setAutoEls((s) => { const n = new Set(s); n.delete(el.id); return n; });
@@ -1237,7 +1237,7 @@ function DesignForm({
     setAutoEls((s) => new Set(s).add(id));
     update((c) => ({
       ...c,
-      elements: [...c.elements, { id, label, ...elementDefaults(label, garmentKind, i), widthMm: { adulto: i === 0 ? 90 : 60, nino: i === 0 ? 70 : 50 }, aspect: 1, filePath: null }],
+      elements: [...c.elements, { id, label, widthMm: { adulto: i === 0 ? 90 : 60, nino: i === 0 ? 70 : 50 }, ...elementDefaults(label, garmentKind, i), aspect: 1, filePath: null }],
     }));
   };
 

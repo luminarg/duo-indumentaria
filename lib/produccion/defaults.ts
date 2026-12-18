@@ -21,13 +21,14 @@ export function elementDefaults(label: string, kind: GarmentKind, index = 0) {
   if (l.includes("sponsor") && kind !== "short")
     return { pieceKind: "frente" as const, side: "centro" as const, fromSideUnits: 0, fromShoulderTopUnits: 7, fromBaseUnits: undefined };
   const isDuo = l.includes("duo") || (!/escudo|marca/.test(l) && index > 0);
-  // Short (taller, dic 2026): todo en los costados delanteros (atrás no va
-  // nada). Escudo: pierna derecha, 3,4 del costado y 2,6 de la base. Duo:
-  // pierna izquierda (con el número), 3,4 del costado y 2,2 de la base.
+  // Short (taller, dic 2026, los valores que usa el taller): todo en los
+  // costados delanteros (atrás no va nada). Escudo: pierna derecha, 3,4 del
+  // costado y 2,7 de la base, 80 mm (niño 70). Duo: pierna izquierda (con el
+  // número), 3,4 del costado y 2 de la base, 65 mm (niño 60).
   if (kind === "short")
     return isDuo
-      ? { pieceKind: "pierna_izq" as const, side: "izquierda" as const, legSide: "delantero" as const, fromSideUnits: 3.4, fromBaseUnits: 2.2, fromShoulderTopUnits: 7.8 }
-      : { pieceKind: "pierna_der" as const, side: "derecha" as const, legSide: "delantero" as const, fromSideUnits: 3.4, fromBaseUnits: 2.6, fromShoulderTopUnits: 7.4 };
+      ? { pieceKind: "pierna_izq" as const, side: "izquierda" as const, legSide: "delantero" as const, fromSideUnits: 3.4, fromBaseUnits: 2, fromShoulderTopUnits: 8, widthMm: { adulto: 65, nino: 60 } }
+      : { pieceKind: "pierna_der" as const, side: "derecha" as const, legSide: "delantero" as const, fromSideUnits: 3.4, fromBaseUnits: 2.7, fromShoulderTopUnits: 7.3, widthMm: { adulto: 80, nino: 70 } };
   return isDuo
     ? { pieceKind: "frente" as const, side: "derecha" as const, fromSideUnits: 2.1, fromShoulderTopUnits: 1.8, fromBaseUnits: undefined }
     : { pieceKind: "frente" as const, side: "izquierda" as const, fromSideUnits: 3, fromShoulderTopUnits: 4.2, fromBaseUnits: undefined };
@@ -58,8 +59,9 @@ export function defaultDesignConfig(kind: GarmentKind = "remera"): DesignConfig 
     c.collars = { ...c.collars, enabled: false }; // el short no lleva cuello
     // Número del short: en la pierna izquierda, en el mismo lugar que el
     // escudo (que va en la derecha) pero del otro lado, arriba de la marca.
-    // Número del short: pierna izquierda, 3,4 del costado y 2,7 de la base (taller, dic 2026).
-    c.number = { ...c.number, pieceKinds: ["pierna_izq"], shortSide: "delantero", shortFromSideUnits: 3.4, shortFromBaseUnits: 2.7 };
+    // Número del short: pierna izquierda, costado delantero, 3,4 del costado y
+    // 3,1 de la base, 90 mm de alto (niño 75) (taller, dic 2026).
+    c.number = { ...c.number, pieceKinds: ["pierna_izq"], shortSide: "delantero", shortFromSideUnits: 3.4, shortFromBaseUnits: 3.1, shortHeightMm: { adulto: 90, nino: 75 } };
     // Indicador de talle del short: pierna derecha, esquina alta de la cintura.
     c.sizeIndicator = {
       ...c.sizeIndicator,
@@ -107,14 +109,14 @@ function baseConfig(): DesignConfig {
       pieceKinds: ["espalda"],
       heightMm: { adulto: 200, nino: 170 }, // relevamiento
       frontHeightMm: { adulto: 80, nino: 70 }, // SUPUESTO
-      fromShoulderTopUnits: 6.2, // SUPUESTO
+      fromShoulderTopUnits: 6.6, // taller, dic 2026
       frontFromShoulderTopUnits: 5.7, // número al frente: centrado a 5,7 del hombro (taller, dic 2026)
       frontSide: "centro",
       frontFromSideUnits: 2.5,
-      shortHeightMm: { adulto: 100, nino: 80 }, // SUPUESTO
+      shortHeightMm: { adulto: 90, nino: 75 }, // taller, dic 2026
       shortSide: "delantero", // SUPUESTO
-      shortFromSideUnits: 2.5, // décimos del ancho desde el borde del delantero
-      shortFromBaseUnits: 2.5, // décimos del alto desde el ruedo
+      shortFromSideUnits: 3.4, // décimos del ancho desde el costado delantero
+      shortFromBaseUnits: 3.1, // décimos del alto desde el ruedo
       style: { font: "Helvetica-Bold", fill: "#141414" },
     },
     name: {
