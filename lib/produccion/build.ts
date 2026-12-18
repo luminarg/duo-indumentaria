@@ -1,6 +1,6 @@
 import { assemblyTransforms, backgroundTransform, sizeScale } from "./assembly";
 import { area, areaOutside, bbox, compose, intersect, intersectionArea, offset, rectPoly, spanAtY, translate, union } from "./geometry";
-import { baselineY, gridUnit, gridUnitY, halfFrontCenterSide, legGridPoint, normalizeSize, placeElement, safeZoneOverflow, shoulderTop, sizeGroupOf, xFromWearerSide, yFromShoulderTop } from "./rules";
+import { baselineY, gridUnit, gridUnitY, halfFrontCenterSide, legDrawingSide, legGridPoint, normalizeSize, placeElement, safeZoneOverflow, shoulderTop, sizeGroupOf, xFromWearerSide, yFromShoulderTop } from "./rules";
 import type {
   Affine,
   AssemblyRule,
@@ -16,7 +16,7 @@ import type {
   TextStyle,
   Warning,
 } from "./types";
-import { isHalfFront, isLeg, legFrontSide, pieceKey, pieceLabel } from "./types";
+import { isHalfFront, isLeg, pieceKey, pieceLabel } from "./types";
 import { bodyWarpCells, composeCells, type WarpCell } from "./bodyWarp";
 
 /** Ancho en mm de un texto con alto de mayúsculas `capHeightMm`. */
@@ -556,7 +556,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         // número dado es el centro del número.
         const h = nr.shortHeightMm?.[group] ?? 100;
         const sideSel = nr.shortSide ?? "delantero";
-        const side = sideSel === "delantero" ? (legFrontSide(piece.kind) === "min" ? "izquierda" : "derecha") : sideSel;
+        const side = sideSel === "delantero" || sideSel === "trasero" ? legDrawingSide(piece, sideSel) : sideSel;
         const { x, y } = legGridPoint(piece, side, nr.shortFromSideUnits ?? 2.5, nr.shortFromBaseUnits ?? 2.5);
         const fit = fitText(g.number, nr.style, h, availableWidth(piece, y, x, design.safeMarginMm), measure);
         texts.push({ kind: "numero", text: g.number, center: { x, y }, heightMm: fit.heightMm, widthMm: fit.widthMm, style: nr.style });
@@ -573,6 +573,22 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         if (fit.shrunk) {
           pieceWarnings.push({ pieceId: piece.id, message: `El número ${g.number} se achicó a ${fit.heightMm.toFixed(0)} mm para entrar en talle ${piece.sizeLabel}` });
         }
+      }
+
+      // Elementos (y el número) que se pisan en la misma pieza: uno tapa al otro.
+      {
+        const boxesOf = [
+          ...elements.map((e) => ({ label: e.label, x: e.center.x, y: e.center.y, w: e.widthMm, h: e.heightMm })),
+          ...texts.filter((t) => t.kind === "numero").map((t) => ({ label: `el número ${t.text}`, x: t.center.x, y: t.center.y, w: t.widthMm, h: t.heightMm })),
+        ];
+        for (let i = 0; i < boxesOf.length; i++)
+          for (let j = i + 1; j < boxesOf.length; j++) {
+            const a = boxesOf[i], c = boxesOf[j];
+            const ox = Math.min(a.x + a.w / 2, c.x + c.w / 2) - Math.max(a.x - a.w / 2, c.x - c.w / 2);
+            const oy = Math.min(a.y + a.h / 2, c.y + c.h / 2) - Math.max(a.y - a.h / 2, c.y - c.h / 2);
+            if (ox > 0 && oy > 0 && ox * oy > 0.15 * Math.min(a.w * a.h, c.w * c.h))
+              pieceWarnings.push({ pieceId: piece.id, message: `${a.label} y ${c.label} se pisan en ${pieceLabel(piece).toLowerCase()} talle ${piece.sizeLabel} (${c.label} tapa a ${a.label})` });
+          }
       }
 
       // Nombre (arriba en la espalda)

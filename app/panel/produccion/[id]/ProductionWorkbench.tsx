@@ -1212,7 +1212,9 @@ function DesignForm({
   const [autoEls, setAutoEls] = useState<Set<string>>(new Set());
   const setEl = (i: number, patch: Partial<AnchoredElement>) => {
     const el = config.elements[i];
-    const positional = ["pieceKind", "side", "fromSideUnits", "fromShoulderTopUnits", "fromBaseUnits"].some((k) => k in patch);
+    const positional = ["pieceKind", "side", "legSide", "fromSideUnits", "fromShoulderTopUnits", "fromBaseUnits"].some((k) => k in patch);
+    // Al pasar a una pierna se mide desde el costado delantero (lo que muestra el selector).
+    if (patch.pieceKind && isLeg(patch.pieceKind) && !el.legSide && !patch.legSide) patch = { ...patch, legSide: el.side === "centro" ? "centro" : "delantero" };
     if (positional && autoEls.has(el.id)) setAutoEls((s) => { const n = new Set(s); n.delete(el.id); return n; });
     const auto = !positional && patch.label !== undefined && autoEls.has(el.id) ? elementDefaults(patch.label, garmentKind, i) : {};
     update((c) => {
@@ -1398,12 +1400,12 @@ function DesignForm({
             </div>
             {isLeg(el.pieceKind) ? (
               <>
-                <Select label="Costado (del dibujo)" value={el.side} onChange={(e) => setEl(i, { side: e.target.value as WearerSide })}>
-                  <option value="izquierda">Borde izquierdo de la pieza</option>
-                  <option value="derecha">Borde derecho de la pieza</option>
+                <Select label="Medido desde" value={el.legSide ?? "delantero"} onChange={(e) => setEl(i, { legSide: e.target.value as "delantero" | "trasero" | "centro", side: e.target.value === "centro" ? "centro" : el.side === "centro" ? "derecha" : el.side })}>
+                  <option value="delantero">Costado delantero (cintura más baja)</option>
+                  <option value="trasero">Costado trasero (cintura más alta)</option>
                   <option value="centro">Al medio</option>
                 </Select>
-                <p className="text-xs text-zinc-500">Grilla de 10 × 10: 1 unidad = 1/10 del ancho a lo ancho y 1/10 del alto a lo alto. Los números dan el centro del elemento.</p>
+                <p className="text-xs text-zinc-500">La parte más baja de la cintura es el delantero: si queda a la izquierda de la pieza, es la pierna izquierda. Grilla de 10 × 10: 1 unidad = 1/10 del ancho y 1/10 del alto. Los números dan el centro del elemento.</p>
               </>
             ) : (
               <Select label="Lado" value={el.side} onChange={(e) => setEl(i, { side: e.target.value as WearerSide })}>
@@ -1413,7 +1415,7 @@ function DesignForm({
               </Select>
             )}
             <div className="grid grid-cols-2 gap-2">
-              {el.side !== "centro" && (
+              {(isLeg(el.pieceKind) ? (el.legSide ?? "delantero") !== "centro" : el.side !== "centro") && (
                 <Num label={isLeg(el.pieceKind) ? "Unidades desde el costado (1/10 del ancho)" : "Unidades desde el costado"} step={0.1} value={el.fromSideUnits} onChange={(n) => setEl(i, { fromSideUnits: n })} />
               )}
               {isLeg(el.pieceKind) ? (
@@ -1504,7 +1506,8 @@ function DesignForm({
                   value={config.number.shortSide ?? "delantero"}
                   onChange={(e) => update((c) => ({ ...c, number: { ...c.number, shortSide: e.target.value as NonNullable<DesignConfig["number"]["shortSide"]> } }))}
                 >
-                  <option value="delantero">Borde del delantero de cada pierna</option>
+                  <option value="delantero">Costado delantero de cada pierna (cintura más baja)</option>
+                  <option value="trasero">Costado trasero de cada pierna (cintura más alta)</option>
                   <option value="izquierda">Borde izquierdo de la pieza</option>
                   <option value="derecha">Borde derecho de la pieza</option>
                   <option value="centro">Al medio</option>

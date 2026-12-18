@@ -93,13 +93,31 @@ export function legGridPoint(piece: PatternPiece, side: "izquierda" | "derecha" 
   return { x, y: baselineY(piece) - fromBaseUnits * uy };
 }
 
+/**
+ * Lado del dibujo donde está el delantero de una pierna, mirando la forma:
+ * la cintura es más baja adelante y más alta atrás (tiro trasero).
+ */
+export function legFrontSideOf(piece: PatternPiece): "min" | "max" {
+  const b = bbox(piece.outline);
+  const top = piece.outline.reduce((t, q) => (q.y < t.y ? q : t));
+  return top.x < (b.minX + b.maxX) / 2 ? "max" : "min";
+}
+
+/** Borde del dibujo (izquierdo/derecho) de un costado delantero/trasero de la pierna. */
+export function legDrawingSide(piece: PatternPiece, legSide: "delantero" | "trasero" | "centro"): "izquierda" | "derecha" | "centro" {
+  if (legSide === "centro") return "centro";
+  const front = legFrontSideOf(piece);
+  const atMax = legSide === "delantero" ? front === "max" : front === "min";
+  return atMax ? "derecha" : "izquierda";
+}
+
 /** Centro y tamaño de un elemento anclado en esta pieza. */
 export function placeElement(piece: PatternPiece, el: AnchoredElement) {
   const group = sizeGroupOf(piece.sizeLabel);
   const w = el.widthMm[group];
   const h = w * el.aspect;
   const center = isLegKind(piece.kind)
-    ? legGridPoint(piece, el.side, el.fromSideUnits, el.fromBaseUnits ?? 10 - el.fromShoulderTopUnits)
+    ? legGridPoint(piece, el.legSide ? legDrawingSide(piece, el.legSide) : el.side, el.fromSideUnits, el.fromBaseUnits ?? 10 - el.fromShoulderTopUnits)
     : { x: xFromWearerSide(piece, el.side, el.fromSideUnits), y: yFromShoulderTop(piece, el.fromShoulderTopUnits) };
   return { center, widthMm: w, heightMm: h };
 }

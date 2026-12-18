@@ -29,10 +29,14 @@ export const HALF_FRONT_KINDS = ["frente_izq", "frente_der"] as const;
 export const isHalfFront = (k: PieceKind) => k === "frente_izq" || k === "frente_der";
 
 /**
- * Short: cada pierna es una sola pieza (delantero y trasero juntos, el costado
- * al medio). Vista desde afuera, el delantero de la pierna izquierda de quien
- * la usa queda a la IZQUIERDA del dibujo y el de la derecha, a la DERECHA; el
- * tiro trasero (la cintura más alta) queda del otro lado.
+ * Short de 2 piezas: cada pierna es una sola pieza (delantero y trasero
+ * juntos, el costado al medio). La parte MÁS BAJA de la cintura es el
+ * delantero: si queda a la izquierda de la cara sublimable, es la pierna
+ * izquierda; si queda a la derecha, la derecha. La parte más alta es el tiro
+ * trasero.
+ * Short de 4 piezas (y pantalón largo): cada pierna partida al medio a lo
+ * alto; los dos delanteros son las mitades de cintura más baja y los dos
+ * traseros, las de cintura más alta.
  */
 export const LEG_KINDS = ["pierna_izq", "pierna_der"] as const;
 export const isLeg = (k: PieceKind) => k === "pierna_izq" || k === "pierna_der";
@@ -116,10 +120,15 @@ export type AnchoredElement = {
   fromShoulderTopUnits: number;
   /**
    * Short: distancia del centro del elemento a la base (ruedo) de la pierna,
-   * en décimos del alto. En el short el costado es el del dibujo (izquierda =
-   * borde izquierdo de la pieza) y se mide en décimos del ancho.
+   * en décimos del alto. La distancia al costado se mide en décimos del ancho.
    */
   fromBaseUnits?: number;
+  /**
+   * Short: desde qué costado de la pierna se mide. "delantero" = el borde del
+   * lado donde la cintura es más baja; "trasero" = donde es más alta. Si no
+   * está, vale `side` (borde izquierdo o derecho del dibujo).
+   */
+  legSide?: "delantero" | "trasero" | "centro";
   /** Ancho del elemento en mm, por grupo de talle (el alto sale de la proporción del archivo). */
   widthMm: Record<SizeGroup, number>;
   /** Proporción alto / ancho del arte. */
@@ -166,7 +175,7 @@ export type NumberRule = {
   /** Número del short: centro desde la base de la pierna (décimos del alto). */
   shortFromBaseUnits?: number;
   /** Número del short: desde qué costado del dibujo; "delantero" = el borde del delantero de cada pierna. */
-  shortSide?: "delantero" | "izquierda" | "derecha" | "centro";
+  shortSide?: "delantero" | "trasero" | "izquierda" | "derecha" | "centro";
   /** Número del short: centro desde ese costado (décimos del ancho). */
   shortFromSideUnits?: number;
   style: TextStyle;

@@ -3,6 +3,7 @@ import { PDFDocument } from "pdf-lib";
 import { assemblyTransforms, DEFAULT_ASSEMBLY, shoulderTip, sizeScale } from "./assembly";
 import { approxMeasurer, buildPrintPieces, contrastOn } from "./build";
 import { defaultDesignConfig, elementDefaults, indicatorDefaultsFor } from "./defaults";
+import { normalizeConfig } from "./db";
 import { exportRollPdf, splitSegments } from "./exportPdf";
 import { apply, area, areaOutside, bbox, compose, minDistance, offset, pointInPolygon, rectPoly, spanAtY } from "./geometry";
 import { DEFAULT_SETTINGS, nest } from "./nesting";
@@ -232,7 +233,7 @@ describe("valores por defecto del taller", () => {
     expect(elementDefaults("duo", "remera")).toMatchObject({ pieceKind: "frente", side: "derecha", fromSideUnits: 2.1, fromShoulderTopUnits: 1.8 });
     // Short (taller, dic 2026).
     expect(elementDefaults("Escudo", "short")).toMatchObject({ pieceKind: "pierna_der", fromSideUnits: 3.4, fromBaseUnits: 2.6 });
-    expect(elementDefaults("Duo", "short")).toMatchObject({ pieceKind: "pierna_der", fromSideUnits: 3.4, fromBaseUnits: 2.2 });
+    expect(elementDefaults("Duo", "short")).toMatchObject({ pieceKind: "pierna_izq", legSide: "delantero", fromSideUnits: 3.4, fromBaseUnits: 2.2 });
     // Sponsor en la remera: frente, centrado, 7 unidades del hombro.
     expect(elementDefaults("Sponsor", "remera", 2)).toMatchObject({ pieceKind: "frente", side: "centro", fromShoulderTopUnits: 7 });
   });
@@ -939,7 +940,7 @@ describe("banderas (piezas sueltas a medida)", () => {
 });
 
 import { guessKinds, type ImportedPiece } from "./vectorImport";
-import { gridUnitY, legGridPoint, yFromShoulderTop } from "./rules";
+import { gridUnitY, legFrontSideOf, legGridPoint, yFromShoulderTop } from "./rules";
 
 describe("short", () => {
   // Pierna derecha vista desde afuera: trasero (cintura más alta) a la izquierda.
@@ -983,6 +984,33 @@ describe("short", () => {
     const { center } = placeElement(pieces[1], el);
     expect(center.x).toBeCloseTo(850 - 2 * 85, 5);
     expect(center.y).toBeCloseTo(710 - 4 * 71, 5);
+  });
+
+  it("costado delantero/trasero según la cintura: la parte más baja es el delantero", () => {
+    // Pierna derecha: cintura más alta a la izquierda → delantero a la derecha del dibujo.
+    expect(legFrontSideOf(pieces[0])).toBe("max");
+    expect(legFrontSideOf(pieces[1])).toBe("min");
+    const el = { id: "e", label: "Escudo", pieceKind: "pierna_der" as const, side: "izquierda" as const, legSide: "delantero" as const, fromSideUnits: 3.4, fromShoulderTopUnits: 0, fromBaseUnits: 2.6, widthMm: { adulto: 60, nino: 50 }, aspect: 1 };
+    expect(placeElement(pieces[0], el).center.x).toBeCloseTo(850 - 3.4 * 85, 5);
+    expect(placeElement(pieces[1], { ...el, pieceKind: "pierna_izq" }).center.x).toBeCloseTo(3.4 * 85, 5);
+    expect(placeElement(pieces[0], { ...el, legSide: "trasero" }).center.x).toBeCloseTo(3.4 * 85, 5);
+  });
+
+  it("los elementos de pierna guardados con borde del dibujo pasan a delantero/trasero en el mismo lugar", () => {
+    const base = defaultDesignConfig("short");
+    const old = { ...base, elements: [
+      { ...base.elements[0], pieceKind: "pierna_der" as const, side: "derecha" as const, legSide: undefined },
+      { ...base.elements[0], id: "x", pieceKind: "pierna_izq" as const, side: "derecha" as const, legSide: undefined },
+    ] };
+    const n = normalizeConfig(old, undefined, "short");
+    expect(n.elements.map((e) => e.legSide)).toEqual(["delantero", "trasero"]);
+  });
+
+  it("avisa si dos elementos se pisan", () => {
+    const design = defaultDesignConfig("short");
+    design.elements.push({ id: "duo", label: "Duo", ...elementDefaults("Duo", "short", 1), pieceKind: "pierna_der", widthMm: { adulto: 60, nino: 50 }, aspect: 1, filePath: null });
+    const { warnings } = buildPrintPieces({ pieces, assembly: DEFAULT_ASSEMBLY, design, garments: [{ orderItemId: "a", sizeLabel: "M", variant: "jugador" }], measure: approxMeasurer });
+    expect(warnings.some((w) => /Escudo y Duo se pisan/.test(w.message))).toBe(true);
   });
 
   it("el número del short va en el delantero de la pierna", () => {

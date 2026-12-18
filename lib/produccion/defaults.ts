@@ -9,11 +9,11 @@ export type GarmentKind = "remera" | "short";
 /**
  * Elemento nuevo según su etiqueta (definido por el taller):
  *  - "escudo"/"marca": remera → frente, a la izquierda de quien usa, 3 del
- *    costado y 4,2 del hombro; short → pierna derecha, al costado derecho del
- *    dibujo (zona del frente), 3,5 del costado y 2,5 de la base.
+ *    costado y 4,2 del hombro; short → pierna derecha, 3,4 del costado
+ *    delantero (donde la cintura es más baja) y 2,6 de la base.
  *  - "duo" (o el segundo elemento): remera → derecha de quien usa, 2,1 del
- *    costado y 1,8 del hombro; short → igual que el escudo pero en la otra
- *    pierna (izquierda, su zona del frente es el borde izquierdo).
+ *    costado y 1,8 del hombro; short → pierna izquierda (con el número), 3,4
+ *    del costado delantero y 2,2 de la base.
  */
 export function elementDefaults(label: string, kind: GarmentKind, index = 0) {
   const l = label.trim().toLowerCase();
@@ -21,12 +21,13 @@ export function elementDefaults(label: string, kind: GarmentKind, index = 0) {
   if (l.includes("sponsor") && kind !== "short")
     return { pieceKind: "frente" as const, side: "centro" as const, fromSideUnits: 0, fromShoulderTopUnits: 7, fromBaseUnits: undefined };
   const isDuo = l.includes("duo") || (!/escudo|marca/.test(l) && index > 0);
-  // Short (taller, dic 2026): escudo en la pierna derecha a 3,4 del costado y
-  // 2,6 de la base; Duo en la misma pierna, a 3,4 del costado y 2,2 de la base.
+  // Short (taller, dic 2026): todo en los costados delanteros (atrás no va
+  // nada). Escudo: pierna derecha, 3,4 del costado y 2,6 de la base. Duo:
+  // pierna izquierda (con el número), 3,4 del costado y 2,2 de la base.
   if (kind === "short")
     return isDuo
-      ? { pieceKind: "pierna_der" as const, side: "derecha" as const, fromSideUnits: 3.4, fromBaseUnits: 2.2, fromShoulderTopUnits: 7.8 }
-      : { pieceKind: "pierna_der" as const, side: "derecha" as const, fromSideUnits: 3.4, fromBaseUnits: 2.6, fromShoulderTopUnits: 7.4 };
+      ? { pieceKind: "pierna_izq" as const, side: "izquierda" as const, legSide: "delantero" as const, fromSideUnits: 3.4, fromBaseUnits: 2.2, fromShoulderTopUnits: 7.8 }
+      : { pieceKind: "pierna_der" as const, side: "derecha" as const, legSide: "delantero" as const, fromSideUnits: 3.4, fromBaseUnits: 2.6, fromShoulderTopUnits: 7.4 };
   return isDuo
     ? { pieceKind: "frente" as const, side: "derecha" as const, fromSideUnits: 2.1, fromShoulderTopUnits: 1.8, fromBaseUnits: undefined }
     : { pieceKind: "frente" as const, side: "izquierda" as const, fromSideUnits: 3, fromShoulderTopUnits: 4.2, fromBaseUnits: undefined };

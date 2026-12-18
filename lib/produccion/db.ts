@@ -1,6 +1,7 @@
 import { DEFAULT_ASSEMBLY } from "./assembly";
 import { defaultDesignConfig, indicatorDefaultsFor, type GarmentKind } from "./defaults";
 import type { AssemblyRule, DesignConfig, GarmentRequest, PatternPiece, PieceKind } from "./types";
+import { isLeg, legFrontSide } from "./types";
 
 // Conversión entre filas de Supabase y los tipos del motor.
 
@@ -76,7 +77,13 @@ export function normalizeConfig(raw: unknown, baseSizeLabel?: string, kind: Garm
         : {}),
     },
     collars: { ...d.collars, ...(c.collars ?? {}) },
-    elements: c.elements ?? d.elements,
+    // Elementos de pierna de antes (borde izquierdo/derecho del dibujo): pasan
+    // a costado delantero/trasero, en el mismo lugar.
+    elements: (c.elements ?? d.elements).map((el) =>
+      isLeg(el.pieceKind) && !el.legSide
+        ? { ...el, legSide: el.side === "centro" ? ("centro" as const) : (el.side === "izquierda") === (legFrontSide(el.pieceKind) === "min") ? ("delantero" as const) : ("trasero" as const) }
+        : el
+    ),
   };
 }
 
