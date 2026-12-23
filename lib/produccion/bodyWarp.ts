@@ -30,6 +30,8 @@ type Features = {
   hps: number; // distancia en x del centro al punto alto del hombro
   tip: Pt; // punta del hombro (lado derecho)
   underarm: Pt; // axila (lado derecho)
+  /** y del escote en el centro (punto más bajo del cuello adelante, o atrás). */
+  neckY: number | null;
   minX: number;
   maxX: number;
   maxY: number;
@@ -93,7 +95,16 @@ export function bodyFeatures(outline: Poly): Features | null {
     }
   }
   if (!underarm || underarm.y < tip.y + 30) return null;
-  return { cx, top: hpsP.y, hps: hpsP.x - cx, tip, underarm, minX: b.minX, maxX: b.maxX, maxY: b.maxY };
+  // Escote en el centro: el primer cruce del contorno con la vertical del centro.
+  let neckY: number | null = null;
+  for (let i = 0; i < n; i++) {
+    const p = outline[i], q = outline[(i + 1) % n];
+    if ((p.x - cx) * (q.x - cx) > 0 || p.x === q.x) continue;
+    const y = p.y + ((cx - p.x) / (q.x - p.x)) * (q.y - p.y);
+    if (neckY === null || y < neckY) neckY = y;
+  }
+  if (neckY !== null && (neckY < hpsP.y + 3 || neckY > underarm.y - 3)) neckY = null;
+  return { cx, top: hpsP.y, hps: hpsP.x - cx, tip, underarm, neckY, minX: b.minX, maxX: b.maxX, maxY: b.maxY };
 }
 
 /** Afín que lleva el triángulo a→b (3 puntos cada uno). */
@@ -132,8 +143,16 @@ export function bodyWarpCells(base: PatternPiece, target: { outline: Poly }): Wa
   const E = 60; // margen alrededor de la pieza (el arte de afuera no se ve)
   // Columnas (x) y filas (y) de la grilla, en el talle base y en el destino.
   const cols = (f: Features) => [f.minX - E, f.minX, f.cx - f.tip.x + f.cx, f.cx - f.hps, f.cx, f.cx + f.hps, f.tip.x, f.maxX, f.maxX + E];
-  const rows = (f: Features) => [f.top - E, f.top, f.tip.y, f.underarm.y, f.maxY, f.maxY + E];
+  // Fila extra en el escote del centro (base del cuello) si está en los dos
+  // talles y del mismo lado de la punta del hombro: así la línea del cuello del
+  // arte cae sobre la del cuello de la pieza también abajo, no solo en el hombro.
+  const useNeck =
+    fb.neckY !== null && ft.neckY !== null && fb.neckY < fb.tip.y === ft.neckY < ft.tip.y &&
+    Math.abs(fb.neckY - fb.tip.y) > 3 && Math.abs(ft.neckY - ft.tip.y) > 3;
+  const rows = (f: Features) =>
+    [f.top - E, f.top, f.tip.y, ...(useNeck ? [f.neckY!] : []), f.underarm.y, f.maxY, f.maxY + E].sort((a, b) => a - b);
   const cB = cols(fb), rB = rows(fb), cT = cols(ft), rT = rows(ft);
+  const underRow = rB.indexOf(fb.underarm.y);
   // Columnas que se tocan (pieza rara): sin malla.
   for (let i = 1; i < cB.length; i++) if (cB[i] - cB[i - 1] < 2 || cT[i] - cT[i - 1] < 2) return null;
   for (let j = 1; j < rB.length; j++) if (rB[j] - rB[j - 1] < 2 || rT[j] - rT[j - 1] < 2) return null;
@@ -144,7 +163,7 @@ export function bodyWarpCells(base: PatternPiece, target: { outline: Poly }): Wa
     return ft.cx + (x - fb.cx) * k;
   };
   const targetPt = (i: number, j: number): Pt => {
-    const x = j >= 3 && i >= 2 && i <= 6 ? bodyX(cB[i]) : cT[i];
+    const x = j >= underRow && i >= 2 && i <= 6 ? bodyX(cB[i]) : cT[i];
     return { x, y: rT[j] };
   };
   const cells: WarpCell[] = [];

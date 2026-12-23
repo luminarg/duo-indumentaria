@@ -1474,6 +1474,11 @@ function DesignForm({
                 <>
                   <Num label="Alto de la letra adulto (mm)" value={el.textHeightMm?.adulto ?? 22} onChange={(n) => setEl(i, { textHeightMm: { nino: el.textHeightMm?.nino ?? 16, adulto: n } })} />
                   <Num label="Alto de la letra niño (mm)" value={el.textHeightMm?.nino ?? 16} onChange={(n) => setEl(i, { textHeightMm: { adulto: el.textHeightMm?.adulto ?? 22, nino: n } })} />
+                  <Select label="Nombres de dos palabras en dos renglones" value={el.twoLines ?? config.name.twoLines ?? "no"} onChange={(e) => setEl(i, { twoLines: e.target.value as "no" | "si_no_entra" | "siempre" })}>
+                    <option value="no">No, siempre en un renglón</option>
+                    <option value="si_no_entra">Solo si en un renglón se achica</option>
+                    <option value="siempre">Siempre (todos los nombres compuestos)</option>
+                  </Select>
                   {fontSelect("Fuente", el.style?.font ?? config.name.style.font, (font) => setEl(i, { style: { ...(el.style ?? config.name.style), font } }))}
                   <TextStyleControls style={el.style ?? config.name.style} onChange={(st) => setEl(i, { style: { ...(el.style ?? config.name.style), ...st } })} />
                 </>

@@ -1066,7 +1066,8 @@ describe("ancho usado del rollo", async () => {
 });
 
 describe("escote y hombro en talles con moldería graduada", async () => {
-  const { designToPiece, designToPieceCells } = await import("./build");
+  const { designToPiece, designToPieceCells, wholeFromHalf } = await import("./build");
+  const { intersect, rectPoly } = await import("./geometry");
   const { pointInPolygon } = await import("./geometry");
   const { bodyFeatures } = await import("./bodyWarp");
   // Talle grande: el escote crece 3 %, el cuerpo 18 % (como en una moldería graduada).
@@ -1128,6 +1129,29 @@ describe("escote y hombro en talles con moldería graduada", async () => {
     const miss = near.filter((p) => !cells.some((c) => pointInPolygon(p, c.clip) && pointInPolygon(p, clip.map((q) => apply(c.map, q)))));
     expect(miss.length).toBe(0);
   });
+  it("la base del cuello (escote en el centro) también cae en su lugar", () => {
+    for (const half of [false, true]) {
+      const whole = piece("L", "frente");
+      const g = graded(whole, 1.03, 1.18, 1.05);
+      // El escote del talle grande es menos profundo que en proporción.
+      const tb0 = bbox(g.outline), cx0 = (tb0.minX + tb0.maxX) / 2, top0 = shoulderTop(g), d0 = Math.abs(top0.x - cx0);
+      const tg = { ...g, outline: g.outline.map((p) => (Math.abs(p.x - cx0) < d0 * 0.98 && p.y < top0.y + 200 ? { x: p.x, y: top0.y + (p.y - top0.y) * 0.85 } : p)) };
+      const halfOf = (pc: PatternPiece): PatternPiece => {
+        const q = bbox(pc.outline), cx = (q.minX + q.maxX) / 2;
+        return { ...pc, kind: "frente_der", shoulderPoint: undefined, outline: intersect(pc.outline, rectPoly((cx + q.maxX + 5) / 2, (q.minY + q.maxY) / 2, q.maxX + 5 - cx, q.maxY - q.minY + 10))! };
+      };
+      const base = half ? halfOf(whole) : whole;
+      const t = half ? halfOf(tg) : tg;
+      const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
+      const cells = designToPieceCells(ref, base, t)!;
+      const fb = bodyFeatures(half ? wholeFromHalf(base.outline)! : base.outline)!;
+      const ft = bodyFeatures(half ? wholeFromHalf(t.outline)! : t.outline)!;
+      const pb = { x: fb.cx + 0.5, y: fb.neckY! }, pt = { x: ft.cx + 0.5, y: ft.neckY! };
+      const c = cells.find((c) => pointInPolygon({ x: pt.x, y: pt.y + 0.5 }, c.clip))!;
+      const q = apply(c.map, pb);
+      expect(Math.hypot(q.x - pt.x, q.y - pt.y)).toBeLessThan(1.5);
+    }
+  });
   it("las zonas no dejan huecos entre sí", () => {
     const base = piece("L", "frente");
     const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
@@ -1180,6 +1204,34 @@ describe("piezas extra con nombre (campera, buzo)", async () => {
     d.sizeTag.extras = false;
     const cap2 = buildPrintPieces({ pieces: all, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer }).prints.find((p) => p.piece.name === "Capucha")!;
     expect(cap2.texts.some((x) => x.kind === "talle")).toBe(false);
+  });
+  it("capucha: talle parado contra el costado curvo, abajo; en la espejada, del otro lado", async () => {
+    const { curvedSideOf } = await import("./build");
+    // Capucha I: costado izquierdo recto (un poco inclinado), derecho curvo con panza arriba.
+    const hoodI: { x: number; y: number }[] = [];
+    hoodI.push({ x: 15, y: 0 });
+    for (let k = 0; k <= 20; k++) {
+      const t = k / 20;
+      hoodI.push({ x: 15 + 200 * Math.sin((t * Math.PI) / 2) + 40 * Math.sin(t * Math.PI) - 20 * t, y: 380 * t });
+    }
+    hoodI.push({ x: 0, y: 400 });
+    expect(curvedSideOf(hoodI)).toBe("derecha");
+    const hoodD = hoodI.map((p) => ({ x: 300 - p.x, y: p.y }));
+    expect(curvedSideOf(hoodD)).toBe("izquierda");
+    expect(curvedSideOf(rp(0, 0, 250, 120))).toBeNull();
+    const pcs = [...molds, { id: "ci", modelId: "m", sizeLabel: "XL", kind: "otra" as const, name: "Capucha I", outline: hoodI }, { id: "cd", modelId: "m", sizeLabel: "XL", kind: "otra" as const, name: "Capucha D", outline: hoodD }];
+    const d = structuredClone(design);
+    d.sizeTag = { ...d.sizeTag, enabled: true, corner: "derecha" };
+    const g = [{ orderItemId: "a", sizeLabel: "XL", variant: "jugador" } as GarmentRequest];
+    const prints = buildPrintPieces({ pieces: pcs, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer }).prints;
+    const tI = prints.find((p) => p.piece.id === "ci")!.texts.find((t) => t.kind === "talle")!;
+    const tD = prints.find((p) => p.piece.id === "cd")!.texts.find((t) => t.kind === "talle")!;
+    expect(tI.rotation).toBe(90);
+    expect(tD.rotation).toBe(270);
+    expect(tI.center.x).toBeGreaterThan(150);
+    expect(tD.center.x).toBeLessThan(150);
+    expect(tI.center.y).toBeGreaterThan(330);
+    expect(tD.center.x).toBeCloseTo(300 - tI.center.x, 0);
   });
   it("en modo piezas toman el arte de su pieza del diseño (por nombre)", () => {
     const base = extras("L")[1];
@@ -1402,5 +1454,12 @@ describe("nombre en dos renglones", async () => {
     d.name.twoLines = "siempre";
     const t2 = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: short, measure: approxMeasurer }).prints.find((p) => p.piece.kind === "espalda")!.texts.filter((t) => t.kind === "nombre");
     expect(t2.length).toBe(2);
+  });
+  it("también en el nombre al frente (opción propia)", () => {
+    const g = [{ orderItemId: "a", sizeLabel: "L", name: "Juan Paz", variant: "jugador" } as GarmentRequest];
+    const d = structuredClone(design);
+    d.elements = [{ id: "nf", label: "Nombre al frente", content: "nombre", pieceKind: "frente", side: "centro", fromSideUnits: 0, fromShoulderTopUnits: 3, widthMm: { adulto: 150, nino: 120 }, aspect: 1, filePath: null, twoLines: "siempre" }];
+    const t = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer }).prints.find((p) => p.piece.kind === "frente")!.texts.filter((x) => x.kind === "nombre");
+    expect(t.map((x) => x.text)).toEqual(["Juan", "Paz"]);
   });
 });

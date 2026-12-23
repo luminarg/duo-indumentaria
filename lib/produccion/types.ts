@@ -129,6 +129,8 @@ export type AnchoredElement = {
    * está, vale `side` (borde izquierdo o derecho del dibujo).
    */
   legSide?: "delantero" | "trasero" | "centro";
+  /** Nombre (content "nombre"): nombres compuestos en dos renglones. Si no está, vale el del nombre de atrás. */
+  twoLines?: "no" | "si_no_entra" | "siempre";
   /** Ancho del elemento en mm, por grupo de talle (el alto sale de la proporción del archivo). */
   widthMm: Record<SizeGroup, number>;
   /** Proporción alto / ancho del arte. */

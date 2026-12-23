@@ -289,7 +289,9 @@ function sizeTagText(
   bgColor: string | null | undefined,
   measure: TextMeasurer,
   corner: "derecha" | "izquierda" | "centro",
-  flipped = false
+  flipped = false,
+  /** Parado contra el costado (la parte de arriba de las letras hacia el borde). */
+  vertical = false
 ): PlacedText | null {
   const color = !tag.color || tag.color === "auto" ? contrastOn(bgColor) : tag.color;
   const style: TextStyle = { font: tag.font || DEFAULT_FONT, fill: color };
@@ -298,9 +300,60 @@ function sizeTagText(
   const pc = { x: (pb.minX + pb.maxX) / 2, y: (pb.minY + pb.maxY) / 2 };
   const flip = (p: { x: number; y: number }) => ({ x: 2 * pc.x - p.x, y: 2 * pc.y - p.y });
   const placeOn = flipped ? piece.outline.map(flip) : piece.outline;
-  const c0 = cornerPlacement(placeOn, w, tag.heightMm, tag.marginMm, corner);
+  const vert = vertical && corner !== "centro";
+  const c0 = vert ? sideCornerPlacement(placeOn, tag.heightMm, w, tag.marginMm, corner as "derecha" | "izquierda") : cornerPlacement(placeOn, w, tag.heightMm, tag.marginMm, corner);
   if (!c0) return null;
-  return { kind: "talle", text: piece.sizeLabel, center: flipped ? flip(c0) : c0, heightMm: tag.heightMm, widthMm: w, style, rotation: flipped ? 180 : 0 };
+  const rot = vert ? (corner === "derecha" ? 90 : 270) : 0;
+  return { kind: "talle", text: piece.sizeLabel, center: flipped ? flip(c0) : c0, heightMm: tag.heightMm, widthMm: w, style, rotation: (rot + (flipped ? 180 : 0)) % 360 };
+}
+
+/**
+ * Caja w×h contra el costado pedido, lo más abajo posible desde el rincón de
+ * abajo de ese costado (la base puede subir hacia ese lado, como en la capucha).
+ */
+function sideCornerPlacement(outline: Poly, w: number, h: number, margin: number, side: "derecha" | "izquierda"): Pt | null {
+  const inner = offset(outline, -margin);
+  if (!inner) return null;
+  const ib = bbox(inner);
+  const W = ib.maxX - ib.minX;
+  const pts = inner.filter((p) => (side === "derecha" ? p.x > ib.maxX - W / 3 : p.x < ib.minX + W / 3));
+  if (!pts.length) return null;
+  const corner = pts.reduce((t, q) => (q.y > t.y ? q : t));
+  for (let k = 0; k < 400; k++) {
+    const yb = corner.y - 0.05 - k * 0.5;
+    const yt = yb - h;
+    if (yt < ib.minY) break;
+    let left = -Infinity, right = Infinity, ok = true;
+    for (const y of [yb, (yb + yt) / 2, yt]) {
+      const sp = spanAtY(inner, y);
+      if (!sp) { ok = false; break; }
+      left = Math.max(left, sp[0]);
+      right = Math.min(right, sp[1]);
+    }
+    if (!ok || right - left < w) continue;
+    const center = { x: side === "derecha" ? right - w / 2 - 0.05 : left + w / 2 + 0.05, y: (yb + yt) / 2 };
+    if (areaOutside(rectPoly(center.x, center.y, w, h), inner) < 0.5) return center;
+  }
+  return null;
+}
+
+/**
+ * Pieza extra con un costado recto y el otro curvo (capucha): lado del
+ * costado curvo, donde su rincón de abajo queda metido respecto del ancho
+ * máximo. null si los dos costados son parecidos (cintura, puño).
+ */
+export function curvedSideOf(outline: Poly): "derecha" | "izquierda" | null {
+  const b = bbox(outline);
+  const W = b.maxX - b.minX, H = b.maxY - b.minY;
+  if (W <= 0 || H <= 0) return null;
+  // Rincón de abajo de cada lado: el punto más bajo en el tercio de ese lado.
+  const lowest = (pts: Poly) => pts.reduce((t, q) => (q.y > t.y ? q : t));
+  const right = outline.filter((p) => p.x > b.maxX - W / 3);
+  const left = outline.filter((p) => p.x < b.minX + W / 3);
+  if (!right.length || !left.length) return null;
+  const insetR = b.maxX - lowest(right).x, insetL = lowest(left).x - b.minX;
+  if (Math.abs(insetR - insetL) < 0.05 * W) return null;
+  return insetR > insetL ? "derecha" : "izquierda";
 }
 
 /**
@@ -596,7 +649,7 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
           const style = el.style ?? design.name.style;
           const h = el.textHeightMm?.[group] ?? 22;
           const maxW = Math.min(pl.widthMm, availableWidth(piece, pl.center.y, pl.center.x, design.safeMarginMm));
-          const fit = nameLines(txt, style, h, maxW, measure, design.name.twoLines, pl.center);
+          const fit = nameLines(txt, style, h, maxW, measure, el.twoLines ?? design.name.twoLines, pl.center);
           for (const l of fit.lines) texts.push({ kind: "nombre", text: l.text, center: l.center, heightMm: l.heightMm, widthMm: l.widthMm, style });
           if (fit.shrunk) pieceWarnings.push({ pieceId: piece.id, message: `El nombre de adelante «${txt}» se achicó a ${fit.lines[0].heightMm.toFixed(0)} mm en talle ${piece.sizeLabel}` });
           continue;
@@ -688,7 +741,10 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
           // respecto del talle base (puño o ruedo arriba), va arriba y dado vuelta.
           const basePiece = base.find((p) => pieceKey(p) === pieceKey(piece));
           const flipped = !!basePiece && rotatedVsBase(basePiece, piece);
-          const tt = sizeTagText(piece, tag, design.background.color, measure, tag.corner, flipped);
+          // Capucha (costado recto y costado curvo): en el rincón de abajo del
+          // costado curvo, parado contra ese borde; en la capucha espejada, del otro lado.
+          const curved = piece.kind === "otra" ? curvedSideOf(flipped ? piece.outline.map((p) => ({ x: -p.x, y: -p.y })) : piece.outline) : null;
+          const tt = curved ? sizeTagText(piece, tag, design.background.color, measure, curved, flipped, true) : sizeTagText(piece, tag, design.background.color, measure, tag.corner, flipped);
           if (tt) texts.push(tt);
           else pieceWarnings.push({ pieceId: piece.id, message: `No entra el talle en la esquina de ${piece.kind} talle ${piece.sizeLabel}` });
         }
