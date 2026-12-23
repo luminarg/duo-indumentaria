@@ -251,6 +251,17 @@ async function savePatternPiecesOrThrow(modelId: string, pieces: PieceInput[]) {
   revalidatePath("/panel/produccion/moldes");
 }
 
+export async function renamePatternModel(modelId: string, name: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireTeamMember();
+  const clean = name.trim();
+  if (!clean) return { ok: false, error: "El nombre no puede quedar vacío" };
+  const supabase = await createClient();
+  const { error } = await supabase.from("pattern_models").update({ name: clean }).eq("id", modelId);
+  if (error) return { ok: false, error: "No se pudo cambiar el nombre: " + error.message };
+  revalidatePath("/panel/produccion/moldes");
+  return { ok: true };
+}
+
 export async function deletePatternModel(modelId: string) {
   await requireTeamMember();
   const supabase = await createClient();
@@ -290,7 +301,7 @@ export async function saveArticleComponents(articleTypeId: string, list: (Articl
 
 // ── Trabajos libres (escalado para terceros) ───────────────────────────────
 
-export type JobItem = { size: string; qty: number; name?: string | null; number?: string | null; variant?: "jugador" | "arquero" };
+export type JobItem = { size: string; qty: number; name?: string | null; frontName?: string | null; number?: string | null; variant?: "jugador" | "arquero" };
 
 export async function createJob(formData: FormData) {
   const user = await requireTeamMember();
@@ -331,6 +342,7 @@ export async function saveJob(input: {
         size: String(i.size ?? "").trim(),
         qty: Math.max(1, Math.floor(Number(i.qty) || 1)),
         name: i.name?.trim() || null,
+        frontName: i.frontName?.trim() || null,
         number: i.number?.toString().trim() || null,
         variant: i.variant === "arquero" ? "arquero" : "jugador",
       }))

@@ -882,7 +882,7 @@ export function ProductionWorkbench(props: {
       )}
 
       <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} collarsOk={collarsApply(pieces)} cuffOk={cuffSimApplies(pieces)} hasLegs={pieces.some((p) => isLeg(p.kind))} garmentKind={garmentKindOf(modelId)}
+        <DesignForm config={config} update={update} onBackground={onBackground} onElementFile={onElementFile} onIndicatorFile={onIndicatorFile} fonts={fontList} onFontFile={onFontFile} onFontDelete={onFontDelete} onCollarFile={onCollarFile} garmentCount={garments.length} collarsOk={collarsApply(pieces)} cuffOk={cuffSimApplies(pieces)} hasLegs={pieces.some((p) => isLeg(p.kind))} hasExtras={pieces.some((p) => p.kind === "otra")} garmentKind={garmentKindOf(modelId)}
           pieceKinds={[...new Map(pieces.map((p) => [pieceKey(p), { key: pieceKey(p), label: pieceLabel(p) }])).values()]}
           template={{ canvas, custom: customTemplates, onUpload: onTemplateUpload, onDelete: onTemplateDelete }} />
 
@@ -1225,6 +1225,7 @@ function DesignForm({
   garmentCount,
   template,
   hasLegs,
+  hasExtras,
   garmentKind,
   pieceKinds = [],
   collarsOk = true,
@@ -1241,6 +1242,7 @@ function DesignForm({
   onCollarFile: (f: File) => void;
   garmentCount: number;
   hasLegs: boolean;
+  hasExtras: boolean;
   garmentKind: GarmentKind;
   pieceKinds?: { key: string; label: string }[];
   collarsOk?: boolean;
@@ -1571,6 +1573,15 @@ function DesignForm({
           <div className="grid grid-cols-2 gap-2">
             <Num label="Alto (mm)" value={config.name.heightMm} onChange={(n) => update((c) => ({ ...c, name: { ...c.name, heightMm: n } }))} hint="Si no entra, se achica en proporción" />
             <Num label="Centro, unidades desde el hombro" step={0.1} value={config.name.fromShoulderTopUnits} onChange={(n) => update((c) => ({ ...c, name: { ...c.name, fromShoulderTopUnits: n } }))} />
+            <Select
+              label="Nombres de dos palabras en dos renglones"
+              value={config.name.twoLines ?? "no"}
+              onChange={(e) => update((c) => ({ ...c, name: { ...c.name, twoLines: e.target.value as "no" | "si_no_entra" | "siempre" } }))}
+            >
+              <option value="no">No, siempre en un renglón</option>
+              <option value="si_no_entra">Solo si en un renglón se achica</option>
+              <option value="siempre">Siempre (todos los nombres compuestos)</option>
+            </Select>
             {fontSelect("Fuente del nombre", config.name.style.font, (font) => update((c) => ({ ...c, name: { ...c.name, style: { ...c.name.style, font } } })))}
             <TextStyleControls style={config.name.style} onChange={(st) => update((c) => ({ ...c, name: { ...c.name, style: { ...c.name.style, ...st } } }))} />
           </div>
@@ -1582,7 +1593,7 @@ function DesignForm({
         {config.sizeTag.enabled && (
           <div className="grid grid-cols-2 gap-2 pl-6">
             <p className="col-span-2 text-xs text-zinc-500">
-              Frente y espalda: en el rincón de la base, al ras del borde (queda dentro del dobladillo). En la campera, en el rincón del costado de cada mitad.
+              Frente, espalda y piezas extra: en el rincón de la base, al ras del borde (queda dentro del dobladillo). En la campera, en el rincón del costado de cada mitad.
             </p>
             <div className="col-span-2 flex flex-wrap gap-3 text-sm text-zinc-700">
               {([["frente", "Frente"], ["espalda", "Espalda"], ["manga_izq", "Mangas"], ...(hasLegs ? [["pierna_izq", "Piernas"]] : [])] as [PieceKind, string][]).map(([k, label]) => {
@@ -1607,6 +1618,12 @@ function DesignForm({
                   </label>
                 );
               })}
+              {hasExtras && (
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={config.sizeTag.extras !== false} onChange={(e) => update((c) => ({ ...c, sizeTag: { ...c.sizeTag, extras: e.target.checked } }))} />
+                  Piezas extra (capucha, cintura, puños…)
+                </label>
+              )}
             </div>
             <Select
               label="En la manga"

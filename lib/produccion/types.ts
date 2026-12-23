@@ -190,6 +190,12 @@ export type NameRule = {
   /** Ancho máximo como fracción del ancho de la pieza en esa altura (ej. 0.8). */
   maxWidthFraction: number;
   style: TextStyle;
+  /**
+   * Nombres de dos o más palabras en dos renglones, para que no queden más
+   * chicos que los demás. "si_no_entra": solo cuando en un renglón se achicaría.
+   * Vale también para el nombre al frente.
+   */
+  twoLines?: "no" | "si_no_entra" | "siempre";
 };
 
 /**
@@ -203,6 +209,8 @@ export type SizeTagRule = {
   pieceKinds: PieceKind[];
   /** En la manga: en el punto de la axila (lo más afuera, a un costado) o en el puño. Por defecto, axila. */
   sleeveAt?: "axila" | "puno";
+  /** Piezas extra (capucha, cintura, puños, bolsillos): en el rincón de la base. Por defecto, sí. */
+  extras?: boolean;
   /** Esquina de la base (lado del dibujo, visto desde afuera). */
   corner: "derecha" | "izquierda" | "centro";
   /** Separación entre el texto y la línea de la pieza. */

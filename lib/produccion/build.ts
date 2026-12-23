@@ -10,6 +10,7 @@ import type {
   PlacedElement,
   PlacedText,
   PrintPiece,
+  NameRule,
   PieceKind,
   Poly,
   Pt,
@@ -34,6 +35,49 @@ function availableWidth(piece: PatternPiece, y: number, centerX: number, marginM
   if (!span) return 0;
   // Centrado en centerX: el ancho lo limita el lado más cercano.
   return 2 * Math.max(0, Math.min(centerX - span[0], span[1] - centerX));
+}
+
+/** Corta el nombre en dos renglones lo más parejos posible (por palabras). */
+export function splitTwoLines(text: string): [string, string] | null {
+  const words = text.trim().split(/\s+/);
+  if (words.length < 2) return null;
+  let best: [string, string] | null = null;
+  let bestDiff = Infinity;
+  for (let k = 1; k < words.length; k++) {
+    const a = words.slice(0, k).join(" "), b = words.slice(k).join(" ");
+    const d = Math.abs(a.length - b.length);
+    if (d < bestDiff) {
+      bestDiff = d;
+      best = [a, b];
+    }
+  }
+  return best;
+}
+
+/**
+ * Renglones de un nombre centrados en `center`: uno, o dos (con la opción y
+ * si tiene dos palabras) del mismo alto, separados 20 % del alto.
+ */
+function nameLines(
+  text: string,
+  style: TextStyle,
+  heightMm: number,
+  maxWidth: number,
+  measure: TextMeasurer,
+  mode: NameRule["twoLines"],
+  center: Pt
+): { lines: { text: string; center: Pt; heightMm: number; widthMm: number }[]; shrunk: boolean } {
+  const one = fitText(text, style, heightMm, maxWidth, measure);
+  const parts = mode && mode !== "no" ? splitTwoLines(text) : null;
+  if (!parts || (mode === "si_no_entra" && !one.shrunk)) return { lines: [{ text, center, heightMm: one.heightMm, widthMm: one.widthMm }], shrunk: one.shrunk };
+  const f = parts.map((t) => fitText(t, style, heightMm, maxWidth, measure));
+  const h = Math.min(f[0].heightMm, f[1].heightMm);
+  const step = h * 1.2;
+  const lines = parts.map((t, i) => {
+    const w = h === f[i].heightMm ? f[i].widthMm : fitText(t, style, h, Infinity, measure).widthMm;
+    return { text: t, center: { x: center.x, y: center.y + (i === 0 ? -step / 2 : step / 2) }, heightMm: h, widthMm: w };
+  });
+  return { lines, shrunk: h < heightMm - 1e-6 };
 }
 
 function fitText(
@@ -370,7 +414,8 @@ export function designToPieceCells(
   opts: { fit?: "ajustar" | "ancho" } = {}
 ): WarpCell[] | null {
   if (!ref || base === target || opts.fit === "ancho") return null;
-  if (target.kind !== "frente" && target.kind !== "espalda") return null;
+  const half = isHalfFront(target.kind);
+  if (target.kind !== "frente" && target.kind !== "espalda" && !half) return null;
   const b = ref.box;
   const canvasToRefLocal: Affine =
     ref.rotation === 180 ? { a: -1, b: 0, c: 0, d: -1, e: b.maxX, f: b.maxY } : translate(-b.minX, -b.minY);
@@ -381,8 +426,26 @@ export function designToPieceCells(
   const center = { x: (tb.minX + tb.maxX) / 2, y: (tb.minY + tb.maxY) / 2 };
   const rot: Affine = { a: -1, b: 0, c: 0, d: -1, e: 2 * center.x, f: 2 * center.y };
   const upright = flipped ? target.outline.map((p) => ({ x: 2 * center.x - p.x, y: 2 * center.y - p.y })) : target.outline;
-  const cells = bodyWarpCells(base, { outline: upright });
+  // Mitad de frente (campera): se completa con su espejo sobre el borde del
+  // centro para reconocer cuello y hombro como en un frente entero; las celdas
+  // quedan en las coordenadas de la mitad (la mitad no se mueve).
+  const bOut = half ? wholeFromHalf(base.outline) : base.outline;
+  const tOut = half ? wholeFromHalf(upright) : upright;
+  if (!bOut || !tOut) return null;
+  const cells = bodyWarpCells({ ...base, outline: bOut }, { outline: tOut });
   return cells ? composeCells(toBase, cells, flipped ? rot : undefined) : null;
+}
+
+/** Frente entero a partir de una mitad: la mitad más su espejo sobre el borde del centro (cierre). */
+export function wholeFromHalf(outline: Poly): Poly | null {
+  const side = halfFrontCenterSide({ outline });
+  if (!side) return null;
+  const b = bbox(outline);
+  const edge = side === "max" ? b.maxX : b.minX;
+  // Los puntos pegados al borde del centro van justo al borde (si no, quedaría una ranura).
+  const snapped = outline.map((p) => (Math.abs(p.x - edge) < 3 ? { x: edge, y: p.y } : p));
+  const mirror = snapped.map((p) => ({ x: 2 * edge - p.x, y: p.y }));
+  return union([snapped, mirror]);
 }
 
 const flipCache = new WeakMap<PatternPiece, Map<PatternPiece, boolean>>();
@@ -533,9 +596,9 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
           const style = el.style ?? design.name.style;
           const h = el.textHeightMm?.[group] ?? 22;
           const maxW = Math.min(pl.widthMm, availableWidth(piece, pl.center.y, pl.center.x, design.safeMarginMm));
-          const fit = fitText(txt, style, h, maxW, measure);
-          texts.push({ kind: "nombre", text: txt, center: pl.center, heightMm: fit.heightMm, widthMm: fit.widthMm, style });
-          if (fit.shrunk) pieceWarnings.push({ pieceId: piece.id, message: `El nombre de adelante «${txt}» se achicó a ${fit.heightMm.toFixed(0)} mm en talle ${piece.sizeLabel}` });
+          const fit = nameLines(txt, style, h, maxW, measure, design.name.twoLines, pl.center);
+          for (const l of fit.lines) texts.push({ kind: "nombre", text: l.text, center: l.center, heightMm: l.heightMm, widthMm: l.widthMm, style });
+          if (fit.shrunk) pieceWarnings.push({ pieceId: piece.id, message: `El nombre de adelante «${txt}» se achicó a ${fit.lines[0].heightMm.toFixed(0)} mm en talle ${piece.sizeLabel}` });
           continue;
         }
         elements.push({ elementId: el.id, label: el.label, filePath: el.filePath, ...pl });
@@ -597,15 +660,20 @@ export function buildPrintPieces({ pieces, assembly, design, garments, measure }
         const y = yFromShoulderTop(piece, nm.fromShoulderTopUnits);
         const max = availableWidth(piece, y, centerX, design.safeMarginMm) * nm.maxWidthFraction;
         const text = g.name.toUpperCase();
-        const fit = fitText(text, nm.style, nm.heightMm, max, measure);
-        texts.push({ kind: "nombre", text, center: { x: centerX, y }, heightMm: fit.heightMm, widthMm: fit.widthMm, style: nm.style });
+        const fit = nameLines(text, nm.style, nm.heightMm, max, measure, nm.twoLines, { x: centerX, y });
+        for (const l of fit.lines) texts.push({ kind: "nombre", text: l.text, center: l.center, heightMm: l.heightMm, widthMm: l.widthMm, style: nm.style });
+        // En dos renglones el nombre baja: avisar si toca el número.
+        const num = texts.find((t) => t.kind === "numero");
+        const last = fit.lines[fit.lines.length - 1];
+        if (fit.lines.length > 1 && num && last.center.y + last.heightMm / 2 > num.center.y - num.heightMm / 2)
+          pieceWarnings.push({ pieceId: piece.id, message: `El nombre en dos renglones «${text}» toca el número en talle ${piece.sizeLabel}: subí el nombre o bajá el número` });
       }
 
       // Talle en la esquina: contra el borde de la base, adentro de la línea
       // (queda dentro del ruedo y no pisa el contorno).
       const tag = design.sizeTag;
       const boxes: PrintPiece["boxes"] = [];
-      if (tag.enabled && tag.pieceKinds.includes(piece.kind) && !piece.id.includes("+")) {
+      if (tag.enabled && (tag.pieceKinds.includes(piece.kind) || (piece.kind === "otra" && tag.extras !== false)) && !piece.id.includes("+")) {
         const color = !tag.color || tag.color === "auto" ? contrastOn(design.background.color) : tag.color;
         const style: TextStyle = { font: tag.font || DEFAULT_FONT, fill: color };
         const w = measure(piece.sizeLabel, style.font, tag.heightMm);

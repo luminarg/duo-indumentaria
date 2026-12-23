@@ -11,7 +11,7 @@ import { importPdf } from "@/lib/produccion/pdfImport";
 import { normalizeSize } from "@/lib/produccion/rules";
 import { simplify } from "@/lib/produccion/geometry";
 import type { PieceKind, Poly } from "@/lib/produccion/types";
-import { createPatternModel, deletePatternModel, savePatternPieces } from "../actions";
+import { createPatternModel, deletePatternModel, renamePatternModel, savePatternPieces } from "../actions";
 import { uploadToProduction } from "../upload";
 
 type Model = { id: string; name: string; neck: string | null; base_size_label: string; article_type_id: string | null; active: boolean; owner_name?: string | null };
@@ -286,7 +286,23 @@ function ModelDetail({ model, sizes, suggestions, saved }: { model: Model; sizes
     <div className="flex flex-col gap-4">
       <Card>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-medium text-zinc-900">{model.name}</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-medium text-zinc-900">{model.name}</h2>
+            <button
+              className="text-xs text-zinc-500 hover:text-zinc-900 hover:underline"
+              onClick={() => {
+                const name = prompt("Nuevo nombre de la moldería", model.name);
+                if (!name || name.trim() === model.name) return;
+                startTransition(async () => {
+                  const r = await renamePatternModel(model.id, name);
+                  if (!r.ok) alert(r.error);
+                  router.refresh();
+                });
+              }}
+            >
+              Cambiar nombre
+            </button>
+          </div>
           <button
             className="text-xs text-red-600 hover:underline"
             onClick={() =>

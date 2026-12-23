@@ -3,11 +3,11 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Card } from "../../components/ui/Card";
-import { Badge } from "../../components/ui/Badge";
 import { DeliveryBadge } from "../../components/ui/DeliveryBadge";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { orderStatusLabel } from "@/lib/orderStatus";
+import { RowStatus } from "../produccion/RowStatus";
 
 type Order = {
   id: string;
@@ -72,7 +72,8 @@ export function PedidosTable({ orders, siteUrl, initialQuery = "" }: { orders: O
                   </td>
                   <td className="px-5 py-3">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge status={order.status} />
+                      {/* El estado se cambia acá mismo, como en Producción. */}
+                      <RowStatus kind="order" id={order.id} value={order.status} name={order.team_or_group_name || order.order_number} />
                       <DeliveryBadge status={order.status} estimatedDeliveryDate={order.estimated_delivery_date} />
                     </div>
                   </td>

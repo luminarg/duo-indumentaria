@@ -11,7 +11,11 @@ import { saveJob, type JobItem } from "../../actions";
 type Model = { id: string; name: string; neck: string | null; base_size_label: string; article_type_id: string | null };
 type LayoutRow = { id: string; linear_meters: number; piece_count: number; pdf_path: string | null; created_at: string };
 
-/** Pegado desde Excel/planilla: talle, cantidad, nombre, número (tab, ; o ,). */
+/**
+ * Pegado desde Excel/planilla: talle, cantidad, nombre, número (tab, ; o ,).
+ * Opcional: quinta columna "arquero"/"jugador" o el nombre al frente, y
+ * sexta el nombre al frente.
+ */
 export function parsePastedItems(text: string): JobItem[] {
   const out: JobItem[] = [];
   for (const line of text.split(/\r?\n/)) {
@@ -19,7 +23,9 @@ export function parsePastedItems(text: string): JobItem[] {
     if (!cells[0]) continue;
     const qty = Number(cells[1]);
     if (/^talle$/i.test(cells[0])) continue; // encabezado
-    out.push({ size: cells[0], qty: Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 1, name: cells[2] || null, number: cells[3] || null, variant: /arq/i.test(cells[4] ?? "") ? "arquero" : "jugador" });
+    const isVariant = /^(arq|jug)/i.test(cells[4] ?? "");
+    const frontName = (isVariant ? cells[5] : cells[4]) || null;
+    out.push({ size: cells[0], qty: Number.isFinite(qty) && qty > 0 ? Math.floor(qty) : 1, name: cells[2] || null, number: cells[3] || null, variant: /^arq/i.test(cells[4] ?? "") ? "arquero" : "jugador", frontName });
   }
   return out;
 }
@@ -62,6 +68,7 @@ export function JobView({
           size_label: i.size.trim(),
           individual_name: i.name || null,
           individual_number: i.number || null,
+          front_name: i.frontName || null,
           quantity: Math.max(1, Math.floor(Number(i.qty) || 1)),
           variant: i.variant ?? "jugador",
           requirement_id: null,
@@ -102,13 +109,14 @@ export function JobView({
             Guardar talles
           </Button>
         </div>
-        <p className="text-xs text-zinc-500">Nombre y número son opcionales: si es solo escalado, dejalos vacíos.</p>
+        <p className="text-xs text-zinc-500">Nombre, nombre al frente y número son opcionales: si es solo escalado, dejalos vacíos. Si el nombre al frente queda vacío, adelante va el mismo nombre de atrás.</p>
         <div className="flex flex-col gap-2">
           {items.map((it, i) => (
-            <div key={i} className="grid grid-cols-[80px_70px_1fr_80px_120px_auto] items-end gap-2">
+            <div key={i} className="grid grid-cols-[80px_70px_1fr_1fr_80px_120px_auto] items-end gap-2">
               <Input label={i === 0 ? "Talle" : undefined} value={it.size} onChange={(e) => patch(i, { size: e.target.value })} />
               <Input label={i === 0 ? "Cant." : undefined} type="number" min={1} value={it.qty} onChange={(e) => patch(i, { qty: Number(e.target.value) })} />
               <Input label={i === 0 ? "Nombre" : undefined} value={it.name ?? ""} onChange={(e) => patch(i, { name: e.target.value })} />
+              <Input label={i === 0 ? "Nombre al frente" : undefined} value={it.frontName ?? ""} placeholder={it.name ?? ""} onChange={(e) => patch(i, { frontName: e.target.value })} />
               <Input label={i === 0 ? "Número" : undefined} value={it.number ?? ""} onChange={(e) => patch(i, { number: e.target.value })} />
               <Select label={i === 0 ? "Variante" : undefined} value={it.variant ?? "jugador"} onChange={(e) => patch(i, { variant: e.target.value as "jugador" | "arquero" })}>
                 <option value="jugador">Jugador</option>
@@ -123,7 +131,7 @@ export function JobView({
         <details className="text-sm">
           <summary className="cursor-pointer text-zinc-600">Pegar desde Excel</summary>
           <div className="mt-2 flex flex-col gap-2">
-            <p className="text-xs text-zinc-500">Una fila por línea: talle, cantidad, nombre, número (copiá las columnas de la planilla y pegalas acá).</p>
+            <p className="text-xs text-zinc-500">Una fila por línea: talle, cantidad, nombre, número y, si hace falta, nombre al frente (copiá las columnas de la planilla y pegalas acá).</p>
             <textarea
               className="min-h-28 w-full rounded-md border border-zinc-300 p-2 font-mono text-xs"
               value={paste}

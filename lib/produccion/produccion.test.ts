@@ -1110,6 +1110,24 @@ describe("escote y hombro en talles con moldería graduada", async () => {
       }
     }
   });
+  it("campera: en las mitades de frente el arte también llega al cuello", async () => {
+    const { intersect: inter, rectPoly: rp } = await import("./geometry");
+    const halfOf = (pc: PatternPiece): PatternPiece => {
+      const q = bbox(pc.outline), cx = (q.minX + q.maxX) / 2;
+      return { ...pc, kind: "frente_der", shoulderPoint: undefined, outline: inter(pc.outline, rp((cx + q.maxX + 5) / 2, (q.minY + q.maxY) / 2, q.maxX + 5 - cx, q.maxY - q.minY + 10))! };
+    };
+    const whole = piece("L", "frente");
+    const base = halfOf(whole);
+    const t = halfOf(graded(whole, 1.03, 1.18, 1.05));
+    const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
+    const clip = offset(base.outline, -0.5)!;
+    const cells = designToPieceCells(ref, base, t)!;
+    expect(cells).not.toBeNull();
+    const tb = bbox(t.outline);
+    const near = offset(t.outline, -2)!.filter((p) => p.y < tb.minY + 150);
+    const miss = near.filter((p) => !cells.some((c) => pointInPolygon(p, c.clip) && pointInPolygon(p, clip.map((q) => apply(c.map, q)))));
+    expect(miss.length).toBe(0);
+  });
   it("las zonas no dejan huecos entre sí", () => {
     const base = piece("L", "frente");
     const ref = { outline: base.outline, box: bbox(base.outline), rotation: 0 as const, match: 1 };
@@ -1148,6 +1166,20 @@ describe("piezas extra con nombre (campera, buzo)", async () => {
     expect(punos[0].backgroundClip).toEqual([]);
     const L = nest(prints, DEFAULT_SETTINGS);
     expect(L.placed.length).toBe(prints.length);
+  });
+  it("el talle para costurera va en el rincón de la base de las piezas extra (capucha)", () => {
+    const g = [{ orderItemId: "a", sizeLabel: "XL", variant: "jugador" } as GarmentRequest];
+    const d = structuredClone(design);
+    d.sizeTag = { ...d.sizeTag, enabled: true, corner: "derecha" };
+    const cap = buildPrintPieces({ pieces: all, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer }).prints.find((p) => p.piece.name === "Capucha")!;
+    const t = cap.texts.find((x) => x.kind === "talle")!;
+    expect(t).toBeTruthy();
+    const b = bbox(cap.piece.outline);
+    expect(t.center.x).toBeGreaterThan((b.minX + b.maxX) / 2);
+    expect(t.center.y).toBeGreaterThan(b.maxY - 20);
+    d.sizeTag.extras = false;
+    const cap2 = buildPrintPieces({ pieces: all, assembly: DEFAULT_ASSEMBLY, design: d, garments: g, measure: approxMeasurer }).prints.find((p) => p.piece.name === "Capucha")!;
+    expect(cap2.texts.some((x) => x.kind === "talle")).toBe(false);
   });
   it("en modo piezas toman el arte de su pieza del diseño (por nombre)", () => {
     const base = extras("L")[1];
@@ -1340,5 +1372,35 @@ describe("fuente subida de nuevo", () => {
     expect(sameNameFont("fuentes/Adidas-24--1.ttf", list)).toBe("fuentes/Adidas-24--999.ttf");
     expect(sameNameFont("fuentes/Adidas-24--999.ttf", list)).toBeNull();
     expect(sameNameFont("fuentes/Otra--1.ttf", list)).toBeNull();
+  });
+});
+
+describe("nombre en dos renglones", async () => {
+  const { splitTwoLines } = await import("./build");
+  it("corta parejo por palabras", () => {
+    expect(splitTwoLines("JUAN CRUZ")).toEqual(["JUAN", "CRUZ"]);
+    expect(splitTwoLines("MARIA DE LOS ANGELES")).toEqual(["MARIA DE", "LOS ANGELES"]);
+    expect(splitTwoLines("PEREZ")).toBeNull();
+  });
+  it("con la opción, el nombre largo va en dos renglones del alto normal", () => {
+    const g = [{ orderItemId: "a", sizeLabel: "L", name: "Maximiliano Fernandez", number: "10", variant: "jugador" } as GarmentRequest];
+    const d = structuredClone(design);
+    d.name = { ...d.name, enabled: true, heightMm: 70 };
+    const names = (dd: typeof d) => buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: dd, garments: g, measure: approxMeasurer }).prints.find((p) => p.piece.kind === "espalda")!.texts.filter((t) => t.kind === "nombre");
+    const one = names(d);
+    expect(one.length).toBe(1);
+    expect(one[0].heightMm).toBeLessThan(70);
+    d.name.twoLines = "si_no_entra";
+    const two = names(d);
+    expect(two.map((t) => t.text)).toEqual(["MAXIMILIANO", "FERNANDEZ"]);
+    expect(two[0].heightMm).toBeGreaterThan(one[0].heightMm);
+    expect(two[1].center.y - two[0].center.y).toBeCloseTo(two[0].heightMm * 1.2, 5);
+    // Un nombre corto queda en un renglón con "si no entra"; con "siempre", en dos.
+    const short = [{ ...g[0], name: "Juan Paz" }];
+    const t1 = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: short, measure: approxMeasurer }).prints.find((p) => p.piece.kind === "espalda")!.texts.filter((t) => t.kind === "nombre");
+    expect(t1.length).toBe(1);
+    d.name.twoLines = "siempre";
+    const t2 = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: short, measure: approxMeasurer }).prints.find((p) => p.piece.kind === "espalda")!.texts.filter((t) => t.kind === "nombre");
+    expect(t2.length).toBe(2);
   });
 });
