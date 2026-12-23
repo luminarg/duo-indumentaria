@@ -39,3 +39,41 @@ export function usedFonts(c: DesignConfig): string[] {
   const all = [c.number?.style?.font, c.name?.style?.font, c.sizeTag?.font, c.sizeIndicator?.font, ...(c.elements ?? []).map((e) => (e.content === "nombre" ? e.style?.font : undefined))];
   return [...new Set(all.filter((f): f is string => !!f && f !== DEFAULT_FONT))];
 }
+
+/** Dónde usa el diseño cada fuente subida (para avisar cuál falta y dónde cambiarla). */
+export function fontUsages(c: DesignConfig): { path: string; where: string[] }[] {
+  const out = new Map<string, string[]>();
+  const add = (f: string | undefined, where: string) => {
+    if (!f || f === DEFAULT_FONT) return;
+    out.set(f, [...(out.get(f) ?? []), where]);
+  };
+  add(c.number?.style?.font, "Número");
+  add(c.name?.style?.font, "Nombre");
+  add(c.sizeTag?.font, "Talle para costurera");
+  add(c.sizeIndicator?.font, "Indicador de talle");
+  for (const e of c.elements ?? []) if (e.content === "nombre") add(e.style?.font, `Elemento "${e.label}"`);
+  return [...out].map(([path, where]) => ({ path, where }));
+}
+
+/** El mismo diseño con una fuente reemplazada en todos lados. */
+export function replaceFont(c: DesignConfig, from: string, to: string): DesignConfig {
+  const sw = (f: string | undefined) => (f === from ? to : f);
+  return {
+    ...c,
+    number: c.number && { ...c.number, style: { ...c.number.style, font: sw(c.number.style?.font) ?? DEFAULT_FONT } },
+    name: c.name && { ...c.name, style: { ...c.name.style, font: sw(c.name.style?.font) ?? DEFAULT_FONT } },
+    sizeTag: c.sizeTag && { ...c.sizeTag, font: sw(c.sizeTag.font) },
+    sizeIndicator: c.sizeIndicator && { ...c.sizeIndicator, font: sw(c.sizeIndicator.font) },
+    elements: (c.elements ?? []).map((e) => (e.content === "nombre" && e.style?.font === from ? { ...e, style: { ...e.style, font: to } } : e)),
+  };
+}
+
+/**
+ * Una fuente subida de nuevo queda con otra ruta ("--<id>" distinto). Si la
+ * del diseño ya no está, se busca una subida con el mismo nombre.
+ */
+export function sameNameFont(path: string, list: FontEntry[]): string | null {
+  if (list.some((f) => f.path === path)) return null;
+  const want = fontNameFromPath(path).toLowerCase();
+  return list.find((f) => fontNameFromPath(f.path).toLowerCase() === want || f.name.toLowerCase() === want)?.path ?? null;
+}

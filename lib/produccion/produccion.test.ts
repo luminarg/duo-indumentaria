@@ -4,6 +4,7 @@ import { assemblyTransforms, DEFAULT_ASSEMBLY, shoulderTip, sizeScale } from "./
 import { approxMeasurer, buildPrintPieces, contrastOn } from "./build";
 import { defaultDesignConfig, elementDefaults, indicatorDefaultsFor } from "./defaults";
 import { normalizeConfig } from "./db";
+import { fontUsages, replaceFont, sameNameFont } from "./fonts";
 import { exportRollPdf, splitSegments } from "./exportPdf";
 import { apply, area, areaOutside, bbox, compose, minDistance, offset, pointInPolygon, rectPoly, spanAtY } from "./geometry";
 import { DEFAULT_SETTINGS, nest } from "./nesting";
@@ -1317,5 +1318,27 @@ describe("tiras de cuello e indicador por pieza", async () => {
     const { prints } = buildPrintPieces({ pieces: molds, assembly: DEFAULT_ASSEMBLY, design: d, garments: [{ orderItemId: "a", sizeLabel: "L", variant: "jugador" } as GarmentRequest], measure: approxMeasurer });
     expect(prints.find((p) => p.piece.kind === "espalda")!.boxes.length).toBe(0);
     expect(prints.find((p) => p.piece.kind === "frente")!.boxes.length).toBe(1);
+  });
+});
+
+describe("fuentes borradas", () => {
+  it("dice dónde se usa una fuente y la reemplaza en todos lados", () => {
+    const c = defaultDesignConfig("remera");
+    const f = "fuentes/Adidas-24--1.ttf";
+    c.number.style.font = f;
+    c.elements.push({ id: "n", label: "Nombre frente", content: "nombre", style: { font: f, fill: "#000" }, pieceKind: "frente", side: "centro", fromSideUnits: 0, fromShoulderTopUnits: 3, widthMm: { adulto: 100, nino: 80 }, aspect: 1, filePath: null });
+    expect(fontUsages(c)).toEqual([{ path: f, where: ["Número", 'Elemento "Nombre frente"'] }]);
+    const r = replaceFont(c, f, "Helvetica-Bold");
+    expect(fontUsages(r)).toEqual([]);
+    expect(r.number.style.font).toBe("Helvetica-Bold");
+  });
+});
+
+describe("fuente subida de nuevo", () => {
+  it("encuentra la nueva por el nombre", () => {
+    const list = [{ path: "fuentes/Adidas-24--999.ttf", name: "Adidas 24" }];
+    expect(sameNameFont("fuentes/Adidas-24--1.ttf", list)).toBe("fuentes/Adidas-24--999.ttf");
+    expect(sameNameFont("fuentes/Adidas-24--999.ttf", list)).toBeNull();
+    expect(sameNameFont("fuentes/Otra--1.ttf", list)).toBeNull();
   });
 });

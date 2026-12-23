@@ -9,7 +9,7 @@ import { Input, Select } from "../../../components/ui/Input";
 import { approxMeasurer, buildPrintPieces, type TextMeasurer } from "@/lib/produccion/build";
 import { assemblyFromRows, garmentsFromItems, normalizeConfig, pieceFromRow, type AssemblyRow, type OrderItemRow, type PatternPieceRow } from "@/lib/produccion/db";
 import { capHeightRatio, exportMockupPdf, exportPiecePages, exportRollPdf, pdfMeasurer } from "@/lib/produccion/exportPdf";
-import { cssFamilyFor, usedFonts, type FontEntry } from "@/lib/produccion/fonts";
+import { cssFamilyFor, fontNameFromPath, fontUsages, replaceFont, sameNameFont, usedFonts, type FontEntry } from "@/lib/produccion/fonts";
 import { addCollarPanel, collarStripCount, collarsApply, cuffSimApplies } from "@/lib/produccion/collars";
 import { groupIntoRolls } from "@/lib/produccion/rolls";
 import { sizeSheets } from "@/lib/produccion/sizeSheets";
@@ -184,9 +184,27 @@ export function ProductionWorkbench(props: {
   const [fontList, setFontList] = useState<FontEntry[]>([]);
   const [fontBytes, setFontBytes] = useState<Record<string, Uint8Array>>({});
   const [fontInfo, setFontInfo] = useState<FontInfo>({});
+  // fontsLoaded: solo si la lista vino bien (si falla no se avisa de fuentes faltantes).
+  const [fontsLoaded, setFontsLoaded] = useState(false);
   useEffect(() => {
-    listProductionFonts().then(setFontList).catch(() => setFontList([]));
+    listProductionFonts()
+      .then((l) => {
+        setFontList(l);
+        setFontsLoaded(true);
+      })
+      .catch(() => setFontList([]));
   }, []);
+  // Fuente borrada y vuelta a subir: el diseño apunta a la ruta vieja; se
+  // enlaza sola con la nueva del mismo nombre (queda guardado al guardar).
+  useEffect(() => {
+    if (!fontsLoaded) return;
+    const relink = fontUsages(config)
+      .map((u) => ({ from: u.path, to: sameNameFont(u.path, fontList) }))
+      .filter((r): r is { from: string; to: string } => !!r.to);
+    if (!relink.length) return;
+    update((c) => relink.reduce((acc, r) => replaceFont(acc, r.from, r.to), c));
+    setMessage(`Se volvió a enlazar la fuente ${relink.map((r) => `"${fontNameFromPath(r.to)}"`).join(", ")} (estaba subida de nuevo). Guardá el diseño para que quede.`);
+  }, [fontsLoaded, fontList, config]);
   const neededFonts = usedFonts(config).join("|");
   useEffect(() => {
     const missing = neededFonts.split("|").filter((f) => f && !fontBytes[f]);
@@ -572,10 +590,21 @@ export function ProductionWorkbench(props: {
     const wanted = usedFonts(config);
     const missingFonts = wanted.filter((f) => !fontBytes[f]);
     const gotFonts = missingFonts.length ? await downloadProductionFiles(missingFonts) : {};
+    const lost: string[] = [];
     for (const f of wanted) {
       const b = fontBytes[f] ?? gotFonts[f];
-      if (!b) throw new Error("No se encontró una fuente del diseño. Elegila de nuevo o subila otra vez.");
-      fonts[f] = b;
+      if (b) fonts[f] = b;
+      else {
+        // Subida de nuevo con otro nombre de archivo: se usa esa.
+        const again = sameNameFont(f, fontList);
+        const nb = again ? fontBytes[again] ?? (await downloadProductionFiles([again]))[again] : undefined;
+        if (nb) fonts[f] = nb;
+        else lost.push(f); // borrada o sin bajar: ese texto sale en Helvetica Bold
+      }
+    }
+    if (lost.length) {
+      const uses = fontUsages(config).filter((u) => lost.includes(u.path));
+      setMessage(`Ojo: no está la fuente ${uses.map((u) => `"${fontNameFromPath(u.path)}" (${u.where.join(", ")})`).join(" y ")}. Esos textos salen en Helvetica Bold; elegí otra fuente o subila de nuevo.`);
     }
     return { background: bg, elements, fonts, backgrounds: { ...backgrounds, ...extra.files } };
   }
@@ -832,6 +861,20 @@ export function ProductionWorkbench(props: {
           {error && <p className="rounded-md bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         </div>
       )}
+
+      {fontsLoaded &&
+        fontUsages(config)
+          .filter((u) => !fontList.some((f) => f.path === u.path))
+          .map((u) => (
+            <div key={u.path} className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <span>
+                La fuente &quot;{fontNameFromPath(u.path)}&quot; ya no está (se borró). La usa: {u.where.join(", ")}. Hasta que elijas otra, esos textos salen en Helvetica Bold.
+              </span>
+              <button type="button" className="rounded border border-amber-400 px-2 py-0.5 text-xs hover:bg-amber-100" onClick={() => update((c) => replaceFont(c, u.path, "Helvetica-Bold"))}>
+                Pasar a Helvetica Bold
+              </button>
+            </div>
+          ))}
 
       {missingPieces && <p className="text-sm text-red-600">Este molde todavía no tiene piezas cargadas.</p>}
       {build.missingSizes.length > 0 && (
